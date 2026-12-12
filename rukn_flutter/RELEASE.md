@@ -36,7 +36,7 @@ stores. The long-form console walkthroughs, questionnaires and listing copy are 
      App integrity → App signing → *Request upload key reset*, and attach
      `android/upload_certificate.pem`. Google usually approves within about 2 days.
    - Upload certificate SHA-256:
-     `73:62:AE:C8:36:66:55:1F:BE:29:AF:E6:38:E2:01:6B:CF:48:6D:5C:64:F6:95:B1:12:F1:3B:DC:9A:BD:C4:B9`
+     `43:FC:AA:CB:62:AC:FF:AF:4F:B1:E5:13:C2:88:2C:65:99:B4:E4:7C:9E:83:DD:89:5F:18:57:27:0C:EB:D4:D7`
 2. **Version codes.** EAS kept versionCode / buildNumber remotely (`appVersionSource: remote`).
    Check the last uploaded values in Play Console / App Store Connect. `+100` must be higher. Raise it if not.
 3. **iOS build.** Needs a Mac with Xcode: `flutter build ipa`, set the team in
