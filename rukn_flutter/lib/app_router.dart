@@ -71,7 +71,7 @@ final GoRouter appRouter = GoRouter(
     GoRoute(parentNavigatorKey: _rootKey, path: '/invest/asset/new', builder: (_, s) => AssetFormScreen(assetId: s.uri.queryParameters['assetId'])),
     GoRoute(parentNavigatorKey: _rootKey, path: '/invest/asset/:id', builder: (_, s) => AssetDetailScreen(assetId: s.pathParameters['id']!)),
     GoRoute(parentNavigatorKey: _rootKey, path: '/invest/zakat', builder: (_, _) => const ZakatScreen()),
-    GoRoute(parentNavigatorKey: _rootKey, path: '/invest/converter', builder: (_, _) => const ConverterScreen()),
+    GoRoute(parentNavigatorKey: _rootKey, path: '/invest/converter', builder: (_, _) => SubscriptionGate(title: 'converter', child: const ConverterScreen())),
     GoRoute(
       parentNavigatorKey: _rootKey,
       path: '/invest/consultation',
@@ -80,10 +80,10 @@ final GoRouter appRouter = GoRouter(
       builder: (_, _) => const ConsultationScreen(),
     ),
     GoRoute(parentNavigatorKey: _rootKey, path: '/invest/alerts', builder: (_, _) => const AlertsScreen()),
-    GoRoute(parentNavigatorKey: _rootKey, path: '/invest/trips', builder: (_, _) => const TripsListScreen()),
-    GoRoute(parentNavigatorKey: _rootKey, path: '/invest/trips/new', builder: (_, _) => const NewTripScreen()),
-    GoRoute(parentNavigatorKey: _rootKey, path: '/invest/trips/:id', builder: (_, s) => TripDetailScreen(tripId: s.pathParameters['id']!)),
-    GoRoute(parentNavigatorKey: _rootKey, path: '/invest/trips/:id/stop', builder: (_, s) => AddStopScreen(tripId: s.pathParameters['id']!)),
+    GoRoute(parentNavigatorKey: _rootKey, path: '/invest/trips', builder: (_, _) => SubscriptionGate(title: 'tripsTitle', child: const TripsListScreen())),
+    GoRoute(parentNavigatorKey: _rootKey, path: '/invest/trips/new', builder: (_, _) => SubscriptionGate(title: 'tripsTitle', child: const NewTripScreen())),
+    GoRoute(parentNavigatorKey: _rootKey, path: '/invest/trips/:id', builder: (_, s) => SubscriptionGate(title: 'tripsTitle', child: TripDetailScreen(tripId: s.pathParameters['id']!))),
+    GoRoute(parentNavigatorKey: _rootKey, path: '/invest/trips/:id/stop', builder: (_, s) => SubscriptionGate(title: 'tripsTitle', child: AddStopScreen(tripId: s.pathParameters['id']!))),
   ],
 );
 

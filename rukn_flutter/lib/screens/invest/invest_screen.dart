@@ -46,7 +46,7 @@ class _InvestScreenState extends State<InvestScreen> {
     if (portfolio.locked) {
       return Scaffold(
         appBar: AppBar(title: Text(i18n.t('investTitle'))),
-        body: _Paywall(
+        body: PortfolioPaywall(
           config: portfolio.plans!,
           access: portfolio.access,
           needsSignIn: portfolio.needsSignIn,
@@ -393,8 +393,8 @@ class AssetTile extends StatelessWidget {
   }
 }
 
-class _Paywall extends StatefulWidget {
-  const _Paywall({required this.config, required this.access, required this.needsSignIn, required this.onUnlocked});
+class PortfolioPaywall extends StatefulWidget {
+  const PortfolioPaywall({super.key, required this.config, required this.access, required this.needsSignIn, required this.onUnlocked});
   final SubscriptionConfig config;
   final PortfolioAccess access;
   /// Guests cannot buy a plan: they are sent to sign in first.
@@ -402,10 +402,10 @@ class _Paywall extends StatefulWidget {
   final VoidCallback onUnlocked;
 
   @override
-  State<_Paywall> createState() => _PaywallState();
+  State<PortfolioPaywall> createState() => PortfolioPaywallState();
 }
 
-class _PaywallState extends State<_Paywall> {
+class PortfolioPaywallState extends State<PortfolioPaywall> {
   String? _busy;
 
   Future<void> _subscribe(OfferedPlan plan) async {
@@ -479,6 +479,43 @@ class _PaywallState extends State<_Paywall> {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// Trips and the converter follow the portfolio subscription (operator's decision, 2026-12-12):
+/// free while the portfolio is free, behind the same paywall while it is paid. Wraps their routes
+/// in `app_router.dart`.
+class SubscriptionGate extends StatefulWidget {
+  const SubscriptionGate({super.key, required this.title, required this.child});
+  final String title;
+  final Widget child;
+
+  @override
+  State<SubscriptionGate> createState() => _SubscriptionGateState();
+}
+
+class _SubscriptionGateState extends State<SubscriptionGate> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<PortfolioState>().checkAccess();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final portfolio = context.watch<PortfolioState>();
+    if (!portfolio.locked) return widget.child;
+    return Scaffold(
+      appBar: AppBar(title: Text(context.i18n.t(widget.title))),
+      body: PortfolioPaywall(
+        config: portfolio.plans!,
+        access: portfolio.access,
+        needsSignIn: portfolio.needsSignIn,
+        onUnlocked: portfolio.reloadAfterSubscribe,
+      ),
     );
   }
 }
