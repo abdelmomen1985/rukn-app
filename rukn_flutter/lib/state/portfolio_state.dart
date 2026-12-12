@@ -28,7 +28,54 @@ class PortfolioState extends ChangeNotifier {
   static const pollInterval = Duration(seconds: 60);
 
   List<PortfolioAsset> _assets = [];
-  List<PortfolioAsset> get assets => List.unmodifiable(_assets);
+  /// Empty while [locked]: a paid portfolio without a subscription shows nothing — not even the
+  /// device cache — on every screen (dashboard, zakat, asset detail).
+  List<PortfolioAsset> get assets => locked ? const [] : List.unmodifiable(_assets);
+
+  // --- Paid portfolio («اشتراك المحفظة») ---------------------------------------
+  // Management can make the portfolio paid from the dashboard. The server answers 402 on
+  // `/store/portfolio-assets` without an active subscription; the app mirrors that here so the
+  // paywall covers every portfolio screen. Guests cannot subscribe, so a paid portfolio asks
+  // them to sign in. An unreadable answer keeps the last known state (never locks a payer out).
+  PortfolioAccess _access = PortfolioAccess.open;
+  PortfolioAccess get access => _access;
+  SubscriptionConfig? _plans;
+  /// The plans on sale; non-null only while the portfolio is paid.
+  SubscriptionConfig? get plans => _plans;
+  DateTime? _accessCheckedAt;
+  static const accessRecheck = Duration(minutes: 1);
+
+  /// True when the portfolio is paid and this user may not use it (guest, or no subscription).
+  bool get locked => _plans != null && (_customerId == null || !_access.allowed);
+  bool get needsSignIn => _plans != null && _customerId == null;
+
+  /// Re-reads whether the portfolio is paid and whether this customer has access. Cheap enough to
+  /// call on every visit to a portfolio screen; [force] skips the one-minute reuse.
+  Future<void> checkAccess({bool force = false}) async {
+    final last = _accessCheckedAt;
+    if (!force && last != null && DateTime.now().difference(last) < accessRecheck) return;
+    _accessCheckedAt = DateTime.now();
+    final owner = _customerId;
+    try {
+      final config = await InvestService.subscriptionConfig();
+      if (owner != _customerId) return;
+      if (!config.paid) {
+        _plans = null;
+        _access = PortfolioAccess.open;
+      } else if (owner == null) {
+        _plans = config;
+        _access = const PortfolioAccess(required: true, allowed: false);
+      } else {
+        final access = await InvestService.portfolioAccess();
+        if (owner != _customerId) return;
+        _plans = config;
+        _access = access;
+      }
+      notifyListeners();
+    } catch (_) {
+      _accessCheckedAt = null;
+    }
+  }
   SpotPrices? _spot;
   SpotPrices? get spot => _spot;
   bool _loadingPrices = true;
@@ -51,17 +98,34 @@ class PortfolioState extends ChangeNotifier {
   Future<void> setCustomer(String? customerId) async {
     if (customerId == _customerId && _assets.isNotEmpty) return;
     _customerId = customerId;
+    _access = PortfolioAccess.open;
+    _accessCheckedAt = null;
     final prefs = await SharedPreferences.getInstance();
     _assets = _decode(prefs.getString(_storageKey(customerId)));
     notifyListeners();
+    unawaited(checkAccess(force: true));
     if (customerId == null) return;
     try {
       _assets = await InvestService.listAssets();
       await _cache();
       notifyListeners();
+    } on MedusaError catch (e) {
+      // 402 = paid portfolio, no subscription: the server is the gate, so lock now.
+      if (e.status == 402) await checkAccess(force: true);
     } catch (_) {
       // offline / expired token — cached copy stays
     }
+  }
+
+  /// After a plan is paid: unlock, then pull the holdings the server kept while access lapsed.
+  Future<void> reloadAfterSubscribe() async {
+    await checkAccess(force: true);
+    if (_customerId == null || locked) return;
+    try {
+      _assets = await InvestService.listAssets();
+      await _cache();
+      notifyListeners();
+    } catch (_) {}
   }
 
   List<PortfolioAsset> _decode(String? raw) {
@@ -91,6 +155,8 @@ class PortfolioState extends ChangeNotifier {
     notifyListeners();
     try {
       await action();
+    } on MedusaError catch (e) {
+      if (e.status == 402) await checkAccess(force: true);
     } catch (_) {
       // local copy remains; reconciled on the next full load
     } finally {
@@ -100,6 +166,7 @@ class PortfolioState extends ChangeNotifier {
   }
 
   Future<void> addAsset(PortfolioAsset asset) async {
+    if (locked) return;
     final now = DateTime.now().toIso8601String();
     final tempId = 'asset-${DateTime.now().millisecondsSinceEpoch}';
     final local = asset.copyWith(id: tempId, createdAt: now, updatedAt: now);

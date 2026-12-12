@@ -27,52 +27,30 @@ class InvestScreen extends StatefulWidget {
 class _InvestScreenState extends State<InvestScreen> {
   String _sort = 'value';
   String _filter = 'all';
-  PortfolioAccess _access = PortfolioAccess.open;
-  SubscriptionConfig? _plans;
-  String? _accessFor;
 
-  Future<void> _checkAccess(String? customerId) async {
-    if (customerId == _accessFor) return;
-    _accessFor = customerId;
-    if (customerId == null) {
-      setState(() => _access = PortfolioAccess.open);
-      return;
-    }
-    try {
-      final config = await InvestService.subscriptionConfig();
-      if (!config.paid) {
-        if (mounted) setState(() => _access = PortfolioAccess.open);
-        return;
-      }
-      final access = await InvestService.portfolioAccess();
-      if (mounted) {
-        setState(() {
-          _plans = config;
-          _access = access;
-        });
-      }
-    } catch (_) {
-      // A paywall that cannot be checked stays open rather than locking people out.
-    }
+  @override
+  void initState() {
+    super.initState();
+    // Every visit re-reads the paywall (reused for a minute), so a switch flipped in the
+    // dashboard reaches an app that stayed open.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<PortfolioState>().checkAccess();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final i18n = context.i18n;
     final portfolio = context.watch<PortfolioState>();
-    final customerId = context.watch<AuthState>().customer?.id;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _checkAccess(customerId));
 
-    if (!_access.allowed && _plans != null) {
+    if (portfolio.locked) {
       return Scaffold(
         appBar: AppBar(title: Text(i18n.t('investTitle'))),
         body: _Paywall(
-          config: _plans!,
-          access: _access,
-          onUnlocked: () {
-            _accessFor = null;
-            _checkAccess(customerId);
-          },
+          config: portfolio.plans!,
+          access: portfolio.access,
+          needsSignIn: portfolio.needsSignIn,
+          onUnlocked: portfolio.reloadAfterSubscribe,
         ),
       );
     }
@@ -416,9 +394,11 @@ class AssetTile extends StatelessWidget {
 }
 
 class _Paywall extends StatefulWidget {
-  const _Paywall({required this.config, required this.access, required this.onUnlocked});
+  const _Paywall({required this.config, required this.access, required this.needsSignIn, required this.onUnlocked});
   final SubscriptionConfig config;
   final PortfolioAccess access;
+  /// Guests cannot buy a plan: they are sent to sign in first.
+  final bool needsSignIn;
   final VoidCallback onUnlocked;
 
   @override
@@ -473,6 +453,9 @@ class _PaywallState extends State<_Paywall> {
           style: const TextStyle(color: AppColors.muted, height: 1.5),
         ),
         const SizedBox(height: 20),
+        if (widget.needsSignIn)
+          GoldButton(label: i18n.t('signIn'), onPressed: () => context.push('/auth'))
+        else
         for (final plan in widget.config.plans)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
