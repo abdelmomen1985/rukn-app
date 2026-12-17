@@ -438,6 +438,10 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                   value: remoteStatusLabel(_statuses, 'payment', o.paymentStatus, i18n.lang) ?? i18n.t('ps_${o.paymentStatus}'),
                 ),
               if (o.branchName != null) InfoRow(label: i18n.t('branch'), value: o.branchName),
+              if (o.gift case final gift?) ...[
+                InfoRow(label: i18n.t('giftTo'), value: gift.recipientName),
+                if (gift.message.isNotEmpty) InfoRow(label: i18n.t('giftMessage'), value: gift.message),
+              ],
             ]),
           ),
           _OrderProgressSection(orderId: o.id, statuses: _statuses),
