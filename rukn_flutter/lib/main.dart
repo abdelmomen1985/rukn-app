@@ -11,6 +11,7 @@ import 'core/format.dart';
 import 'core/theme.dart';
 import 'l10n/i18n.dart';
 import 'models/price_alert.dart';
+import 'services/push_service.dart';
 import 'state/alerts_state.dart';
 import 'state/auth_state.dart';
 import 'state/cart_state.dart';
@@ -38,6 +39,8 @@ Future<void> main() async {
   final alerts = AlertsState();
 
   await i18n.load();
+  // Firebase + notification taps; without Firebase in this build the app runs without push.
+  await PushService.instance.init();
   // Everything else hydrates in the background; screens render their own loading states.
   cart.load();
   wishlist.load();
@@ -52,6 +55,16 @@ Future<void> main() async {
   }
 
   auth.addListener(syncPortfolioOwner);
+
+  // Order pushes: this phone is registered for whoever is signed in, in the app's language, and
+  // unregistered on sign-out (including an expired session and account deletion).
+  void syncPush() {
+    if (auth.loading) return;
+    PushService.instance.sync(customerId: auth.customer?.id, locale: i18n.lang);
+  }
+
+  auth.addListener(syncPush);
+  i18n.addListener(syncPush);
   auth.load();
 
   ticker.addTickListener(alerts.evaluate);
@@ -87,6 +100,22 @@ class _RuknAppState extends State<RuknApp> {
   void initState() {
     super.initState();
     context.read<AlertsState>().onFired = _showFiredAlert;
+    PushService.instance.openRoute.addListener(_openPushRoute);
+    // A push tapped while the app was closed is already waiting.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openPushRoute());
+  }
+
+  @override
+  void dispose() {
+    PushService.instance.openRoute.removeListener(_openPushRoute);
+    super.dispose();
+  }
+
+  void _openPushRoute() {
+    final route = PushService.instance.openRoute.value;
+    if (route == null) return;
+    PushService.instance.openRoute.value = null;
+    appRouter.push(route);
   }
 
   void _showFiredAlert(FiredAlert fired) {

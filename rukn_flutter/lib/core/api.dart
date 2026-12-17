@@ -138,6 +138,9 @@ class Api {
   static Future<dynamic> post(String path, [Object? body, Map<String, String>? headers]) async =>
       _json(await request('POST', path, body: body ?? <String, dynamic>{}, headers: headers));
 
+  static Future<dynamic> put(String path, [Object? body]) async =>
+      _json(await request('PUT', path, body: body ?? <String, dynamic>{}));
+
   static Future<dynamic> delete(String path) async => _json(await request('DELETE', path));
 
   /// GET for routes that answer HTML (the printable invoice).

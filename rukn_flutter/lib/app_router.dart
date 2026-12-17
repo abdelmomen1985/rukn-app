@@ -20,6 +20,7 @@ import 'screens/invest/invest_screen.dart';
 import 'screens/invest/trips_screens.dart';
 import 'screens/invest/zakat_screen.dart';
 import 'screens/legal_screen.dart';
+import 'screens/notifications_screen.dart';
 import 'screens/orders_screens.dart';
 import 'screens/pricing_screen.dart';
 import 'screens/product_list_screen.dart';
@@ -80,6 +81,7 @@ final GoRouter appRouter = GoRouter(
       builder: (_, _) => const ConsultationScreen(),
     ),
     GoRoute(parentNavigatorKey: _rootKey, path: '/invest/alerts', builder: (_, _) => const AlertsScreen()),
+    GoRoute(parentNavigatorKey: _rootKey, path: '/notifications', builder: (_, _) => const NotificationsScreen()),
     GoRoute(parentNavigatorKey: _rootKey, path: '/invest/trips', builder: (_, _) => SubscriptionGate(title: 'tripsTitle', child: const TripsListScreen())),
     GoRoute(parentNavigatorKey: _rootKey, path: '/invest/trips/new', builder: (_, _) => SubscriptionGate(title: 'tripsTitle', child: const NewTripScreen())),
     GoRoute(parentNavigatorKey: _rootKey, path: '/invest/trips/:id', builder: (_, s) => SubscriptionGate(title: 'tripsTitle', child: TripDetailScreen(tripId: s.pathParameters['id']!))),

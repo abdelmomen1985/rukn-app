@@ -148,6 +148,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         (Icons.place_outlined, i18n.t('addressBook'), i18n.t('addressBookSubtitle'), () => context.push('/addresses')),
         (Icons.workspace_premium_outlined, i18n.t('loyaltyProgram'), i18n.t('loyaltySubtitle'), () => context.push('/loyalty')),
       ],
+      (Icons.notifications_outlined, i18n.t('notifications'), i18n.t('notificationsSubtitle'), () => context.push('/notifications')),
       (Icons.notifications_active_outlined, i18n.t('priceAlerts'), i18n.t('priceAlertsSubtitle'), () => context.push('/invest/alerts')),
       (Icons.candlestick_chart_outlined, i18n.t('livePrices'), i18n.t('livePricesSubtitle'), () => context.push('/pricing')),
       (Icons.verified_outlined, i18n.t('verifyCertificate'), i18n.t('verifyCertificateSubtitle'), () => context.push('/certificate')),

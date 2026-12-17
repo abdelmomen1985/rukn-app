@@ -90,6 +90,50 @@ strings in `lib/l10n/site_sync/`):
 Deliberately not ported: the site's candlestick chart (it's generated client-side, so it isn't
 real market history), the hiring page, GTM/ad-pixel tracking, SEO meta, the web delete-account form (the app deletes in-app) and the footer SBC seal.
 
+## Push notifications
+
+Order updates arrive as push notifications, built the same way as the staff app's (rukn-staff-app).
+The backend half is in rukn-admin: `docs/features/customer-app-push.md`.
+
+| Push | When |
+|---|---|
+| «تم تأكيد طلبك» / «استلمنا طلبك» | order placed (paid by card / bank transfer under review / other) |
+| «تم تأكيد الدفع» | a bank transfer is marked paid |
+| «تم شحن طلبك» + tracking number | shipment created |
+| «تم توصيل طلبك» / «تم استلام طلبك» | delivered / collected at the branch |
+| «تم إلغاء طلبك», «تم استرداد …» | canceled, refunded |
+
+Pushes arrive in the app's language. Tapping one opens the order.
+
+**How it works:**
+
+| Piece | File |
+|---|---|
+| Firebase init, permission, Android channel `orders`, foreground display, tap → route | `lib/services/push_service.dart` |
+| Register the phone for the signed-in customer (`POST /store/customer-devices`), again when the language or the FCM token changes, and unregister on sign-out | `PushService.sync`, called from `main.dart` |
+| Profile → Notifications: per-phone toggles (orders / shipping), «إرسال إشعار تجريبي» | `lib/screens/notifications_screen.dart` |
+
+The notification permission is asked once a customer signs in, not at first launch.
+
+**Setup (once):**
+
+1. Add the app to a Firebase project: Android `com.ruknthamin.app` and iOS `com.ruknthamin.app`. Using the staff app's project (`rukn-staff-app`) means the server needs no second key.
+2. In `rukn_flutter`:
+   ```bash
+   dart pub global activate flutterfire_cli
+   flutterfire configure --project=<firebase project> --platforms=android,ios \
+     --android-package-name=com.ruknthamin.app --ios-bundle-id=com.ruknthamin.app
+   ```
+   This replaces the placeholder `lib/firebase_options.dart` and writes `android/app/google-services.json` and `ios/Runner/GoogleService-Info.plist`. Commit them; they are not secret.
+3. iOS:
+   - Upload the APNs key (.p8) to Firebase → Cloud Messaging.
+   - In Xcode, check that *Signing & Capabilities* shows **Push Notifications** and **Background Modes → Remote notifications**. `Runner.entitlements` and `Info.plist` already carry them.
+4. Server: `npx medusa db:migrate` in rukn-admin. Set `FIREBASE_CUSTOMER_SERVICE_ACCOUNT_PATH` only if you used a separate Firebase project.
+
+Until step 2, the app runs without push, and Profile → Notifications says notifications are not available in this build.
+
+Android now compiles against API 37 with core-library desugaring, both for `flutter_local_notifications`. The target SDK is unchanged. The minimum Flutter version is 3.44.
+
 ## Releasing
 
 - **Identity:** the `applicationId` / bundle id is `com.ruknthamin.app`, the same as the

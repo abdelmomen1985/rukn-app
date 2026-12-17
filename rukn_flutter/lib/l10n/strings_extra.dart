@@ -318,6 +318,20 @@ const Map<String, String> extraStringsEn = {
   'alertFiredAbove': '{metal} rose above {target} — now {price}/g',
   'alertFiredBelow': '{metal} fell below {target} — now {price}/g',
   'viewAlerts': 'View',
+  // Push notifications (Profile → Notifications)
+  'notifications': 'Notifications',
+  'notificationsSubtitle': 'Order and shipping updates on this phone',
+  'notificationsUnavailable': 'Notifications are not available',
+  'notificationsUnavailableSubtitle': 'This version of the app was built without notifications.',
+  'notificationsSignIn': 'Sign in for order updates',
+  'notificationsSignInSubtitle': 'We\'ll notify you when your order is confirmed, shipped and delivered.',
+  'notificationsBlocked': 'Notifications are off for this app',
+  'notificationsBlockedHint': 'Allow notifications, or turn them on in your phone\'s settings.',
+  'notificationsAllow': 'Allow notifications',
+  'notificationsServerOff': 'Notifications are not set up on our side yet.',
+  'notificationsPerPhone': 'These settings apply to this phone only.',
+  'notificationsTest': 'Send a test notification',
+  'notificationsTestSent': 'Sent. It should arrive in a few seconds.',
 };
 
 const Map<String, String> extraStringsAr = {
@@ -636,4 +650,18 @@ const Map<String, String> extraStringsAr = {
   'alertFiredAbove': '{metal} ارتفع فوق {target} — الآن {price}/جم',
   'alertFiredBelow': '{metal} انخفض تحت {target} — الآن {price}/جم',
   'viewAlerts': 'عرض',
+  // Push notifications (Profile → Notifications)
+  'notifications': 'الإشعارات',
+  'notificationsSubtitle': 'تحديثات الطلبات والشحن على هذا الجوال',
+  'notificationsUnavailable': 'الإشعارات غير متاحة',
+  'notificationsUnavailableSubtitle': 'هذه النسخة من التطبيق لا تدعم الإشعارات.',
+  'notificationsSignIn': 'سجّل الدخول لتصلك تحديثات طلباتك',
+  'notificationsSignInSubtitle': 'سنبلغك عند تأكيد طلبك وشحنه وتوصيله.',
+  'notificationsBlocked': 'الإشعارات متوقفة لهذا التطبيق',
+  'notificationsBlockedHint': 'اسمح بالإشعارات، أو فعّلها من إعدادات الجوال.',
+  'notificationsAllow': 'السماح بالإشعارات',
+  'notificationsServerOff': 'الإشعارات غير مفعّلة من جهتنا بعد.',
+  'notificationsPerPhone': 'هذه الإعدادات خاصة بهذا الجوال فقط.',
+  'notificationsTest': 'إرسال إشعار تجريبي',
+  'notificationsTestSent': 'تم الإرسال، سيصلك خلال ثوانٍ.',
 };
