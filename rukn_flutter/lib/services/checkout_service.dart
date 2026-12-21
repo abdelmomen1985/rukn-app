@@ -1,5 +1,7 @@
 import '../core/api.dart';
 import '../state/cart_state.dart';
+import 'buyer_details.dart';
+import 'card_fee.dart';
 import 'catalog_service.dart';
 import 'national_address.dart';
 
@@ -11,6 +13,7 @@ class CheckoutForm {
     this.city = '',
     this.address = '',
     this.nationalAddress,
+    this.gift,
   });
 
   String name;
@@ -19,6 +22,15 @@ class CheckoutForm {
   String city;
   String address;
   NationalAddressDraft? nationalAddress;
+
+  /// «إرسال الطلب كهدية»: the receiver's name and phone go on the shipping address.
+  GiftInput? gift;
+}
+
+/// The form's gift, when it applies: a gift is shipped, never collected or kept in the vault.
+GiftInput? activeGift(CheckoutForm form, DeliveryChoice? delivery) {
+  if (form.gift == null || delivery?.kind == 'pickup' || (delivery?.vault ?? false)) return null;
+  return form.gift;
 }
 
 class PickupBranch {
@@ -178,6 +190,9 @@ class PaymentMethods {
     required this.paymobNameEn,
     required this.cardFeePercent,
     required this.cardFeeFixed,
+    this.cardFeeMax,
+    this.gateway = 'paymob',
+    this.feeByNetwork,
   });
 
   final bool bankTransferEnabled;
@@ -190,6 +205,28 @@ class PaymentMethods {
   final double cardFeePercent;
   final double cardFeeFixed;
 
+  /// Cap on the card fee in SAR (Moyasar); null = no cap.
+  final double? cardFeeMax;
+
+  /// The gateway behind the card option: `paymob` or `moyasar`.
+  final String gateway;
+
+  /// Moyasar only: the fee by card type (`mada`, `visa_mastercard`); the customer picks one.
+  final Map<String, CardFeeRate>? feeByNetwork;
+
+  /// Whether the card option asks for the card type.
+  bool get asksCardNetwork => feeByNetwork != null;
+
+  /// Medusa's provider handle for the active card gateway.
+  String get cardProviderId => gateway == 'moyasar' ? 'pp_moyasar_online' : 'pp_paymob_online';
+
+  /// The fee rate for a card type; without per-network rates every type pays the single rate.
+  CardFeeRate cardFeeRate([String network = 'mada']) {
+    final rate = feeByNetwork?[network];
+    if (rate != null) return CardFeeRate(percent: rate.percent, fixed: rate.fixed, max: rate.max ?? cardFeeMax);
+    return CardFeeRate(percent: cardFeePercent, fixed: cardFeeFixed, max: cardFeeMax);
+  }
+
   bool get anyEnabled => bankTransferEnabled || codEnabled || paymobAvailable;
 
   bool isEnabled(String method) => switch (method) {
@@ -201,7 +238,22 @@ class PaymentMethods {
 
   factory PaymentMethods.fromJson(Map<String, dynamic> m) {
     final b = asMap(m['bank_transfer']);
-    final p = asMap(m['paymob']);
+    // The `card` block names whichever gateway is active (Paymob or Moyasar); a backend deployed
+    // before Moyasar only sends `paymob` (site: normalizePaymentMethods).
+    final card = asMap(m['card']);
+    final p = card.isNotEmpty ? card : asMap(m['paymob']);
+    final byNetwork = asMap(card['fee_by_network']);
+    final feeByNetwork = byNetwork.isEmpty
+        ? null
+        : {
+            for (final n in cardNetworks)
+              if (byNetwork[n] != null)
+                n: CardFeeRate(
+                  percent: asDouble(asMap(byNetwork[n])['percent']) ?? 0,
+                  fixed: asDouble(asMap(byNetwork[n])['fixed']) ?? 0,
+                  max: asDouble(asMap(byNetwork[n])['max']),
+                ),
+          };
     final accounts = <BankAccount>[
       for (final a in asList(b['accounts']))
         BankAccount(
@@ -232,19 +284,14 @@ class PaymentMethods {
       paymobNameEn: asString(p['display_name_en']),
       cardFeePercent: asDouble(p['card_fee_percent']) ?? 0,
       cardFeeFixed: asDouble(p['card_fee_fixed']) ?? 0,
+      cardFeeMax: asDouble(p['card_fee_max']),
+      gateway: asString(card['gateway']) == 'moyasar' ? 'moyasar' : 'paymob',
+      feeByNetwork: feeByNetwork == null || feeByNetwork.isEmpty ? null : feeByNetwork,
     );
   }
 
   /// Formula-identical to the backend's card surcharge, computed in halalas.
-  double cardFee(double subtotal) {
-    if (!subtotal.isFinite || subtotal < 0) return 0;
-    final percent = cardFeePercent.clamp(0, 100);
-    final fixed = cardFeeFixed < 0 ? 0 : cardFeeFixed;
-    if (percent == 0 && fixed == 0) return 0;
-    final subtotalHalalas = (subtotal * 100).round();
-    final feeHalalas = (subtotalHalalas * percent / 100).round() + (fixed * 100).round();
-    return feeHalalas / 100;
-  }
+  double cardFee(double subtotal, [String network = 'mada']) => computeCardFee(subtotal, cardFeeRate(network));
 }
 
 class PlacedOrder {
@@ -254,10 +301,13 @@ class PlacedOrder {
 }
 
 class PaymobRedirect {
-  const PaymobRedirect({required this.cartId, required this.paymentSessionId, required this.checkoutUrl});
+  const PaymobRedirect({required this.cartId, required this.paymentSessionId, required this.checkoutUrl, this.gateway = 'paymob'});
   final String cartId;
   final String paymentSessionId;
   final String checkoutUrl;
+
+  /// `paymob` or `moyasar` — which status endpoint to poll.
+  final String gateway;
 }
 
 class BankTransferProof {
@@ -287,6 +337,7 @@ class CheckoutService {
   CheckoutService._();
 
   static const _paymobProvider = 'pp_paymob_online';
+  static const _moyasarProvider = 'pp_moyasar_online';
   static const _systemProvider = 'pp_system_default';
 
   static Future<DeliveryOptions?> deliveryOptions(List<String> productIds) async {
@@ -318,11 +369,15 @@ class CheckoutService {
   }
 
   static Map<String, dynamic> _address(CheckoutForm form, {DeliveryChoice? delivery, bool billing = false}) {
-    final parts = form.name.trim().split(RegExp(r'\s+'));
+    // A gift ships to the receiver: their name and phone on the shipping address (the courier
+    // calls them), the customer's own on the billing address (every update goes there).
+    final gift = billing ? null : activeGift(form, delivery);
+    final name = gift?.recipientName.trim() ?? form.name;
+    final parts = name.trim().split(RegExp(r'\s+'));
     final base = <String, dynamic>{
-      'first_name': parts.first.isEmpty ? form.name : parts.first,
+      'first_name': parts.first.isEmpty ? name : parts.first,
       'last_name': parts.length > 1 ? parts.skip(1).join(' ') : '-',
-      'phone': form.phone,
+      'phone': gift?.recipientPhone ?? form.phone,
       'address_1': form.address,
       'city': form.city,
       'country_code': 'sa',
@@ -393,6 +448,29 @@ class CheckoutService {
     return PlacedOrder(asString(order['id']), asString(order['display_id'], asString(order['id'])));
   }
 
+  /// Refused here, before a cart is built for an order the backend would refuse at completion.
+  static void _checkBuyerDetails({required bool termsAccepted, BuyerCompanyInput? company, String idNumber = ''}) {
+    if (!termsAccepted) throw const CheckoutError('terms_required');
+    if (company != null && buyerCompanyProblems(company).isNotEmpty) throw const CheckoutError('company_details_invalid');
+    if (idNumberProblem(idNumber)) throw const CheckoutError('id_number_invalid');
+  }
+
+  /// The cart metadata every order carries: method, terms acceptance, company, ID and gift.
+  static Map<String, dynamic> _orderMetadata(
+    String paymentMethod,
+    CheckoutForm form,
+    DeliveryChoice? delivery,
+    BuyerCompanyInput? company,
+    String idNumber,
+  ) =>
+      {
+        'payment_method': paymentMethod,
+        ...customerTermsMetadata(),
+        ...buyerCompanyMetadata(company),
+        ...buyerIdentityMetadata(idNumber),
+        ...giftMetadata(activeGift(form, delivery)),
+      };
+
   /// Bank transfer / cash on delivery.
   static Future<PlacedOrder> placeOrder({
     required List<CartItem> items,
@@ -400,11 +478,15 @@ class CheckoutService {
     required String paymentMethod,
     DeliveryChoice? delivery,
     BankTransferProof? proof,
+    bool termsAccepted = false,
+    BuyerCompanyInput? company,
+    String idNumber = '',
   }) async {
+    _checkBuyerDetails(termsAccepted: termsAccepted, company: company, idNumber: idNumber);
     if (paymentMethod == 'bank_transfer' && proof == null) throw const CheckoutError('bank_transfer_proof_required');
     final cartId = await _buildCart(items, form, delivery);
     await Api.post('/store/carts/$cartId', {
-      'metadata': {'payment_method': paymentMethod},
+      'metadata': _orderMetadata(paymentMethod, form, delivery, company, idNumber),
     });
     if (paymentMethod == 'bank_transfer' && proof != null) {
       try {
@@ -425,25 +507,37 @@ class CheckoutService {
     return _complete(cartId);
   }
 
-  /// Card / mada through Paymob's hosted checkout.
-  static Future<PaymobRedirect> startPaymob({
+  /// Card / mada through the active gateway's hosted checkout (Paymob or Moyasar).
+  ///
+  /// Does NOT complete the cart: the order is created once the gateway confirms the payment.
+  static Future<PaymobRedirect> startCardPayment({
     required List<CartItem> items,
     required CheckoutForm form,
     DeliveryChoice? delivery,
+    String gateway = 'paymob',
+    String network = 'mada',
+    bool termsAccepted = false,
+    BuyerCompanyInput? company,
+    String idNumber = '',
   }) async {
+    _checkBuyerDetails(termsAccepted: termsAccepted, company: company, idNumber: idNumber);
     final cartId = await _buildCart(items, form, delivery);
+    // The gateway, not the UI key: reports and documents attribute the order to the gateway.
     await Api.post('/store/carts/$cartId', {
-      'metadata': {'payment_method': 'paymob'},
+      'metadata': _orderMetadata(gateway, form, delivery, company, idNumber),
     });
-    await Api.post('/store/carts/$cartId/card-fee');
-    final collection = await _openPaymentSession(cartId, _paymobProvider, {'cart_id': cartId});
+    // Adds the «رسوم الدفع بالبطاقة» line before the session opens (the session amount is the
+    // cart total). `network` picks the Moyasar rate; Paymob ignores it.
+    await Api.post('/store/carts/$cartId/card-fee', {'network': network});
+    final providerId = gateway == 'moyasar' ? _moyasarProvider : _paymobProvider;
+    final collection = await _openPaymentSession(cartId, providerId, {'cart_id': cartId});
     final session = asList(collection['payment_sessions'])
         .map(asMap)
-        .where((s) => s['provider_id'] == _paymobProvider)
+        .where((s) => s['provider_id'] == providerId)
         .firstOrNull;
     final url = asStringOrNull(asMap(session?['data'])['checkout_url']);
-    if (session == null || url == null) throw const CheckoutError('paymob_session_unavailable');
-    return PaymobRedirect(cartId: cartId, paymentSessionId: asString(session['id']), checkoutUrl: url);
+    if (session == null || url == null || url.isEmpty) throw const CheckoutError('paymob_session_unavailable');
+    return PaymobRedirect(cartId: cartId, paymentSessionId: asString(session['id']), checkoutUrl: url, gateway: gateway);
   }
 
   /// Which branch would fulfil the order, and whether it keeps a vault.
@@ -470,8 +564,9 @@ class CheckoutService {
   }
 
   /// state: paid | pending | failed | not_found
-  static Future<({String state, String? orderDisplayId})> paymobStatus(String paymentSessionId) async {
-    final res = asMap(await Api.get('/store/paymob/status?payment_session=${Uri.encodeQueryComponent(paymentSessionId)}'));
+  static Future<({String state, String? orderDisplayId})> paymobStatus(String paymentSessionId, [String gateway = 'paymob']) async {
+    final path = gateway == 'moyasar' ? '/store/moyasar/status' : '/store/paymob/status';
+    final res = asMap(await Api.get('$path?payment_session=${Uri.encodeQueryComponent(paymentSessionId)}'));
     return (state: asString(res['state'], 'pending'), orderDisplayId: asStringOrNull(res['order_display_id']));
   }
 

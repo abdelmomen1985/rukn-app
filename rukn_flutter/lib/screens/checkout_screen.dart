@@ -14,8 +14,11 @@ import '../core/theme.dart';
 import '../l10n/i18n.dart';
 import '../models/customer.dart';
 import '../services/account_service.dart';
+import '../services/buyer_details.dart';
+import '../services/card_fee.dart';
 import '../services/checkout_service.dart';
 import '../services/national_address.dart';
+import '../services/phone.dart';
 import '../services/site_analytics.dart';
 import '../services/store_settings.dart';
 import '../services/ups_coverage.dart';
@@ -45,6 +48,24 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   late final _city = TextEditingController();
   late final _address = TextEditingController();
   final _sender = TextEditingController();
+  // «إرسال الطلب كهدية»
+  bool _isGift = false;
+  final _giftName = TextEditingController();
+  final _giftPhone = TextEditingController();
+  final _giftMessage = TextEditingController();
+  List<String> _giftErrors = const [];
+  // «الشراء لشركة» and «رقم الهوية / الإقامة»
+  bool _isCompany = false;
+  final _coName = TextEditingController();
+  final _coCr = TextEditingController();
+  final _coVat = TextEditingController();
+  List<String> _companyErrors = const [];
+  final _idNumber = TextEditingController();
+  bool _idInvalid = false;
+  // «إقرار وتوكيل العميل»
+  bool _termsAccepted = false;
+  /// The card type the fee is priced for (Moyasar asks; Paymob has one rate).
+  String _cardNetwork = 'mada';
 
   OrderingStatus _ordering = OrderingStatus.openStatus;
   DeliveryOptions? _delivery;
@@ -109,7 +130,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   @override
   void dispose() {
     _coverageTimer?.cancel();
-    for (final c in [_name, _email, _phone, _city, _address, _sender]) {
+    for (final c in [_name, _email, _phone, _city, _address, _sender, _giftName, _giftPhone, _giftMessage, _coName, _coCr, _coVat, _idNumber]) {
       c.dispose();
     }
     super.dispose();
@@ -222,6 +243,23 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       showSnack(context, uncovered, error: true);
       return;
     }
+    final giftApplies = _isGift && _choice!.kind != 'pickup' && !_choice!.vault;
+    if (giftApplies) {
+      final gift = GiftInput(recipientName: _giftName.text, recipientPhone: _giftPhone.text, message: _giftMessage.text);
+      final problems = giftProblems(gift, phoneOk: normalizeOtpPhone(_giftPhone.text) != null);
+      setState(() => _giftErrors = problems);
+      if (problems.isNotEmpty) {
+        showSnack(context, i18n.t('giftInvalid'), error: true);
+        return;
+      }
+      _form.gift = GiftInput(
+        recipientName: gift.recipientName.trim(),
+        recipientPhone: normalizeOtpPhone(_giftPhone.text)!,
+        message: gift.message.trim(),
+      );
+    } else {
+      _form.gift = null;
+    }
     _form
       ..name = _name.text.trim()
       ..email = _email.text.trim()
@@ -297,6 +335,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         'bank_transfer_proof_required' => i18n.t('bankProofRequired'),
         'receipt_upload_failed' => i18n.t('receiptUploadFailed'),
         'cart_has_no_purchasable_items' => i18n.t('productUnavailable'),
+        'terms_required' => i18n.t('termsRequired'),
+        'company_details_invalid' => i18n.t('companyRequired'),
+        'id_number_invalid' => i18n.t('idNumberInvalid'),
+        'gift_details_invalid' => i18n.t('giftInvalid'),
+        'gift_not_deliverable' => i18n.t('giftNotDeliverable'),
         _ => e.message ?? i18n.t('orderFailed'),
       };
     }
@@ -311,6 +354,25 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       setState(() => _error = i18n.t('bankProofRequired'));
       return;
     }
+    final company = _isCompany ? BuyerCompanyInput(name: _coName.text, crNumber: _coCr.text, vatNumber: _coVat.text) : null;
+    final companyErrors = company == null ? const <String>[] : buyerCompanyProblems(company);
+    final idInvalid = idNumberProblem(_idNumber.text);
+    setState(() {
+      _companyErrors = companyErrors;
+      _idInvalid = idInvalid;
+    });
+    if (companyErrors.isNotEmpty) {
+      setState(() => _error = i18n.t('companyRequired'));
+      return;
+    }
+    if (idInvalid) {
+      setState(() => _error = i18n.t('idNumberInvalid'));
+      return;
+    }
+    if (!_termsAccepted) {
+      setState(() => _error = i18n.t('termsRequired'));
+      return;
+    }
     haptic(Haptic.medium);
     setState(() {
       _submitting = true;
@@ -319,11 +381,20 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     await cart.reprice();
     final items = cart.items;
     final subtotal = cart.subtotal;
-    _checkoutTotal = subtotal + (_choice?.feeFor(subtotal) ?? 0) + (_method == 'paymob' && (_methods?.paymobAvailable ?? false) ? _methods!.cardFee(subtotal) : 0);
+    _checkoutTotal = subtotal + (_choice?.feeFor(subtotal) ?? 0) + (_method == 'paymob' && (_methods?.paymobAvailable ?? false) ? _methods!.cardFee(subtotal, _cardNetwork) : 0);
     SiteAnalytics.shared.paymentInfoSubmitted(_checkoutTotal);
     try {
       if (_method == 'paymob') {
-        final redirect = await CheckoutService.startPaymob(items: items, form: _form, delivery: _choice);
+        final redirect = await CheckoutService.startCardPayment(
+          items: items,
+          form: _form,
+          delivery: _choice,
+          gateway: _methods?.gateway ?? 'paymob',
+          network: _cardNetwork,
+          termsAccepted: _termsAccepted,
+          company: company,
+          idNumber: _idNumber.text,
+        );
         if (!mounted) return;
         await PaymentWebViewScreen.open(context, redirect.checkoutUrl, title: i18n.t('securePayment'));
         if (!mounted) return;
@@ -333,7 +404,16 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       final proof = _method == 'bank_transfer' && _receipt != null
           ? BankTransferProof(senderName: _sender.text.trim(), base64: _receipt!.base64, mimeType: _receipt!.mimeType, filename: _receipt!.filename)
           : null;
-      final order = await CheckoutService.placeOrder(items: items, form: _form, paymentMethod: _method, delivery: _choice, proof: proof);
+      final order = await CheckoutService.placeOrder(
+        items: items,
+        form: _form,
+        paymentMethod: _method,
+        delivery: _choice,
+        proof: proof,
+        termsAccepted: _termsAccepted,
+        company: company,
+        idNumber: _idNumber.text,
+      );
       SiteAnalytics.shared.checkoutCompleted(orderId: order.displayId, value: _checkoutTotal);
       cart.clear();
       if (!mounted) return;
@@ -356,7 +436,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     while (mounted) {
       final elapsed = DateTime.now().difference(started);
       try {
-        final s = await CheckoutService.paymobStatus(redirect.paymentSessionId);
+        final s = await CheckoutService.paymobStatus(redirect.paymentSessionId, redirect.gateway);
         if (s.state == 'paid' && s.orderDisplayId != null) return _paymobSucceeded(s.orderDisplayId!);
         if (s.state == 'failed') {
           if (mounted) setState(() => _paymobState = 'failed');
@@ -565,6 +645,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 ),
               ),
             ],
+            if (!(_choice?.vault ?? false)) ...[
+              const SizedBox(height: 14),
+              _giftSection(i18n),
+            ],
           ],
           const SizedBox(height: 22),
           _Summary(cart: cart, delivery: _choice, cardFee: 0),
@@ -623,9 +707,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     if (m == null) return const LoadingView();
     if (!m.anyEnabled) return MessageState(icon: Icons.payments_outlined, title: i18n.t('noPaymentMethods'));
     final subtotal = cart.subtotal;
-    final cardFee = _method == 'paymob' && m.paymobAvailable ? m.cardFee(subtotal) : 0.0;
-    final potentialFee = m.paymobAvailable ? m.cardFee(subtotal) : 0.0;
-    final discountPct = potentialFee > 0 ? ((potentialFee / (subtotal + potentialFee)) * 1000).round() / 10 : 0.0;
+    final cardFee = _method == 'paymob' && m.paymobAvailable ? m.cardFee(subtotal, _cardNetwork) : 0.0;
+    final potentialFee = m.paymobAvailable ? m.cardFee(subtotal, _cardNetwork) : 0.0;
+    final discountPct = directPaymentDiscountPercent(subtotal, potentialFee);
+    final directTotal = subtotal + (_choice?.feeFor(subtotal) ?? 0);
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -647,9 +732,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             selected: _method == 'paymob',
             icon: Icons.credit_card,
             title: i18n.pick(m.paymobNameAr, m.paymobNameEn).isNotEmpty ? i18n.pick(m.paymobNameAr, m.paymobNameEn) : i18n.t('cardPayment'),
-            subtitle: potentialFee > 0 ? i18n.t('cardFeeNote', {'fee': formatSar(potentialFee, i18n.lang)}) : null,
+            subtitle: i18n.t('cardDesc'),
+            // The fee is folded into the price, never shown as its own line (site: cardFeeDisplay.ts).
+            trailing: Price(directTotal + potentialFee, style: const TextStyle(fontWeight: FontWeight.w700)),
             onTap: () => setState(() => _method = 'paymob'),
           ),
+        if (m.paymobAvailable && _method == 'paymob' && m.asksCardNetwork) _cardNetworkPicker(i18n, m, subtotal, directTotal),
         if (m.codEnabled)
           _RadioCard(
             selected: _method == 'cod',
@@ -659,7 +747,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             onTap: () => setState(() => _method = 'cod'),
           ),
         const SizedBox(height: 18),
+        _buyerSection(i18n),
+        const SizedBox(height: 18),
         _Summary(cart: cart, delivery: _choice, cardFee: cardFee),
+        const SizedBox(height: 12),
+        _termsCheckbox(i18n),
         if (_error != null) ...[
           const SizedBox(height: 12),
           Text(_error!, style: const TextStyle(color: AppColors.error)),
@@ -671,6 +763,199 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           onPressed: _confirm,
         ),
         TextButton(onPressed: _submitting ? null : () => setState(() => _step = 0), child: Text(i18n.t('backToShipping'))),
+      ],
+    );
+  }
+
+  Widget _cardNetworkPicker(I18n i18n, PaymentMethods m, double subtotal, double directTotal) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: CardBox(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(i18n.t('cardNetwork'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+            const SizedBox(height: 6),
+            for (final network in cardNetworks)
+              _RadioCard(
+                selected: _cardNetwork == network,
+                icon: Icons.credit_card,
+                title: i18n.t(network == 'mada' ? 'cardNetworkMada' : 'cardNetworkVisa'),
+                trailing: Price(directTotal + m.cardFee(subtotal, network), style: const TextStyle(fontWeight: FontWeight.w700)),
+                onTap: () => setState(() => _cardNetwork = network),
+              ),
+            Text(i18n.t('cardNetworkNote'), style: const TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _giftSection(I18n i18n) {
+    String? err(String field, String key) => _giftErrors.contains(field) ? i18n.t(key) : null;
+    return CardBox(
+      color: AppColors.cream,
+      borderColor: AppColors.goldBorder,
+      padding: const EdgeInsets.fromLTRB(4, 8, 12, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            activeColor: AppColors.darkGreen,
+            value: _isGift,
+            onChanged: (v) => setState(() => _isGift = v ?? false),
+            title: Text(i18n.t('giftTitle'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+            subtitle: Text(i18n.t('giftIntro'), style: const TextStyle(fontSize: 12, height: 1.5)),
+          ),
+          if (_isGift)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: _giftName,
+                    decoration: InputDecoration(
+                      labelText: i18n.t('giftRecipientName'),
+                      fillColor: Colors.white,
+                      errorText: err('recipientName', 'giftRecipientNameInvalid'),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _giftPhone,
+                    keyboardType: TextInputType.phone,
+                    decoration: InputDecoration(
+                      labelText: i18n.t('giftRecipientPhone'),
+                      helperText: i18n.t('giftRecipientPhoneHint'),
+                      fillColor: Colors.white,
+                      errorText: err('recipientPhone', 'giftRecipientPhoneInvalid'),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _giftMessage,
+                    maxLines: 3,
+                    maxLength: giftMessageMax,
+                    decoration: InputDecoration(
+                      labelText: '${i18n.t('giftMessage')} (${i18n.t('optional')})',
+                      helperText: i18n.t('giftMessageHint'),
+                      fillColor: Colors.white,
+                      errorText: err('message', 'giftMessageInvalid'),
+                    ),
+                  ),
+                  Text(i18n.t('giftAddressNote'), style: const TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5)),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buyerSection(I18n i18n) {
+    String? err(String field, String key) => _companyErrors.contains(field) ? i18n.t(key) : null;
+    return CardBox(
+      padding: const EdgeInsets.fromLTRB(4, 8, 12, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsetsDirectional.only(start: 12, top: 4),
+            child: TextField(
+              controller: _idNumber,
+              keyboardType: TextInputType.number,
+              maxLength: 10,
+              onChanged: (_) {
+                if (_idInvalid) setState(() => _idInvalid = idNumberProblem(_idNumber.text));
+              },
+              decoration: InputDecoration(
+                labelText: '${i18n.t('idNumberLabel')} (${i18n.t('optional')})',
+                hintText: i18n.t('idNumberPlaceholder'),
+                helperText: i18n.t('idNumberHint'),
+                errorText: _idInvalid ? i18n.t('idNumberInvalid') : null,
+                errorMaxLines: 3,
+                counterText: '',
+              ),
+            ),
+          ),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            activeColor: AppColors.darkGreen,
+            value: _isCompany,
+            onChanged: (v) => setState(() => _isCompany = v ?? false),
+            title: Text(i18n.t('companyTitle'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+            subtitle: Text(i18n.t('companyIntro'), style: const TextStyle(fontSize: 12, height: 1.5)),
+          ),
+          if (_isCompany)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: _coName,
+                    decoration: InputDecoration(labelText: i18n.t('companyName'), errorText: err('name', 'companyNameInvalid')),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _coCr,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(labelText: i18n.t('companyCrNumber'), errorText: err('crNumber', 'companyCrNumberInvalid')),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _coVat,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(labelText: i18n.t('companyVatNumber'), errorText: err('vatNumber', 'companyVatNumberInvalid')),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _termsCheckbox(I18n i18n) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Checkbox(
+          value: _termsAccepted,
+          activeColor: AppColors.darkGreen,
+          onChanged: (v) => setState(() {
+            _termsAccepted = v ?? false;
+            if (_termsAccepted && _error == i18n.t('termsRequired')) _error = null;
+          }),
+        ),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text.rich(
+              TextSpan(
+                style: const TextStyle(fontSize: 13, height: 1.5),
+                children: [
+                  TextSpan(text: i18n.t('termsAgreeBefore')),
+                  WidgetSpan(
+                    alignment: PlaceholderAlignment.baseline,
+                    baseline: TextBaseline.alphabetic,
+                    child: GestureDetector(
+                      onTap: () => context.push('/terms'),
+                      child: Text(
+                        i18n.t('termsLink'),
+                        style: const TextStyle(fontSize: 13, color: AppColors.darkGreen, fontWeight: FontWeight.w700, decoration: TextDecoration.underline),
+                      ),
+                    ),
+                  ),
+                  TextSpan(text: i18n.t('termsAgreeAfter')),
+                ],
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -809,12 +1094,16 @@ class _Summary extends StatelessWidget {
     final subtotal = cart.subtotal;
     final shipping = delivery?.feeFor(subtotal) ?? 0;
     final total = subtotal + shipping + cardFee;
+    // The card fee is spread over the item lines, so the items and the subtotal already show the
+    // card price (site: cardFeeDisplay.ts) — never a separate «card fee» line.
+    final shares = shareFee([for (final item in cart.items) item.lineTotal], cardFee);
+    final shownSubtotal = ((subtotal + cardFee) * 100).round() / 100;
     return CardBox(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SectionLabel(i18n.t('orderSummary')),
-          for (final item in cart.items)
+          for (final (index, item) in cart.items.indexed)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Row(children: [
@@ -823,17 +1112,16 @@ class _Summary extends StatelessWidget {
                       maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: AppColors.muted)),
                 ),
                 const SizedBox(width: 8),
-                Price(item.lineTotal, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                Price(((item.lineTotal + shares[index]) * 100).round() / 100, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
               ]),
             ),
           const Divider(height: 18),
-          InfoRow(label: i18n.t('subtotal'), valueWidget: Price(subtotal)),
+          InfoRow(label: i18n.t('subtotal'), valueWidget: Price(shownSubtotal)),
           if (delivery != null)
             InfoRow(
               label: i18n.t('shipping'),
               valueWidget: shipping == 0 ? Text(i18n.t('free'), style: const TextStyle(color: AppColors.success)) : Price(shipping),
             ),
-          if (cardFee > 0) InfoRow(label: i18n.t('cardFee'), valueWidget: Price(cardFee)),
           const Divider(height: 18),
           InfoRow(
             label: i18n.t('cartTotal'),

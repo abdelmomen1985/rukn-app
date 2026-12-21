@@ -7,7 +7,7 @@ import '../core/theme.dart';
 import '../l10n/i18n.dart';
 import '../widgets/common.dart';
 
-/// Hosted checkout (Paymob) inside the app.
+/// Hosted checkout (Paymob or Moyasar) inside the app.
 ///
 /// The provider redirects the browser to the website's return URL once the
 /// customer is done; that navigation is intercepted and the screen pops with
@@ -48,6 +48,7 @@ class _PaymentWebViewScreenState extends State<PaymentWebViewScreen> {
     if (uri == null || uri.host == initialHost) return false;
     return widget.returnPatterns.any(url.contains) &&
         !uri.host.contains('paymob') &&
+        !uri.host.contains('moyasar') &&
         !uri.host.contains('accept.') &&
         !uri.host.contains('3ds');
   }

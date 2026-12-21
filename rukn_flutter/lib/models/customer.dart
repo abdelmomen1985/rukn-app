@@ -1,4 +1,6 @@
 import '../core/api.dart';
+import '../services/buyer_details.dart';
+import '../services/card_fee.dart';
 
 class Customer {
   const Customer({
@@ -94,6 +96,7 @@ class OrderItem {
     this.productId,
     this.variantId,
     this.variantSku,
+    this.isCardFee = false,
   });
 
   final String id;
@@ -106,6 +109,22 @@ class OrderItem {
   final String? productId;
   final String? variantId;
   final String? variantSku;
+
+  /// The backend's «رسوم الدفع بالبطاقة» line — folded into the other lines for display.
+  final bool isCardFee;
+
+  OrderItem withTotal(double newTotal) => OrderItem(
+        id: id,
+        title: title,
+        subtitle: subtitle,
+        thumbnail: thumbnail,
+        quantity: quantity,
+        unitPrice: ((newTotal / (quantity == 0 ? 1 : quantity)) * 100).round() / 100,
+        total: newTotal,
+        productId: productId,
+        variantId: variantId,
+        variantSku: variantSku,
+      );
 
   factory OrderItem.fromJson(Map<String, dynamic> m) {
     final qty = asInt(m['quantity']) ?? 1;
@@ -121,8 +140,21 @@ class OrderItem {
       productId: asStringOrNull(m['product_id']),
       variantId: asStringOrNull(m['variant_id']),
       variantSku: asStringOrNull(m['variant_sku']),
+      isCardFee: isCardFeeLine(title: asStringOrNull(m['title']), metadata: asMap(m['metadata'])),
     );
   }
+}
+
+/// An order's lines as the customer should see them: without the card-fee line, the fee spread
+/// over the other lines (site: `foldCardFeeLines`, cardFeeDisplay.ts). Unchanged without one.
+List<OrderItem> foldCardFeeLines(List<OrderItem> items) {
+  final fee = items.where((i) => i.isCardFee).fold<double>(0, (s, i) => s + i.total);
+  final goods = items.where((i) => !i.isCardFee).toList();
+  if (goods.length == items.length || goods.isEmpty) return items;
+  final shares = shareFee([for (final g in goods) g.total], fee);
+  return [
+    for (var i = 0; i < goods.length; i++) goods[i].withTotal(((goods[i].total + shares[i]) * 100).round() / 100),
+  ];
 }
 
 class Order {
@@ -167,6 +199,9 @@ class Order {
   String? get paymentMethod => asStringOrNull(metadata['payment_method']);
   String? get vaultStatus => asStringOrNull(metadata['vault_status']);
   String? get branchName => asStringOrNull(metadata['fulfillment_branch_name']);
+
+  /// «إرسال الطلب كهدية»: the receiver and the gift message, or null.
+  ({String recipientName, String message})? get gift => orderGiftOf(metadata);
   int get itemCount => items.fold(0, (s, i) => s + i.quantity);
 
   /// The customer-facing state, folding Medusa's three status axes into one.
@@ -189,7 +224,7 @@ class Order {
       createdAt: asString(m['created_at']),
       total: asDouble(m['total']) ?? 0,
       currencyCode: asString(m['currency_code'], 'sar'),
-      items: [for (final i in asList(m['items'])) OrderItem.fromJson(asMap(i))],
+      items: foldCardFeeLines([for (final i in asList(m['items'])) OrderItem.fromJson(asMap(i))]),
       email: asStringOrNull(m['email']),
       itemSubtotal: asDouble(m['item_subtotal']) ?? 0,
       shippingTotal: asDouble(m['shipping_total']) ?? 0,
