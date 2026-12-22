@@ -97,6 +97,7 @@ class OrderItem {
     this.variantId,
     this.variantSku,
     this.isCardFee = false,
+    this.customSize,
   });
 
   final String id;
@@ -113,6 +114,9 @@ class OrderItem {
   /// The backend's «رسوم الدفع بالبطاقة» line — folded into the other lines for display.
   final bool isCardFee;
 
+  /// «مقاس مخصص» the customer typed.
+  final String? customSize;
+
   OrderItem withTotal(double newTotal) => OrderItem(
         id: id,
         title: title,
@@ -124,6 +128,7 @@ class OrderItem {
         productId: productId,
         variantId: variantId,
         variantSku: variantSku,
+        customSize: customSize,
       );
 
   factory OrderItem.fromJson(Map<String, dynamic> m) {
@@ -141,6 +146,7 @@ class OrderItem {
       variantId: asStringOrNull(m['variant_id']),
       variantSku: asStringOrNull(m['variant_sku']),
       isCardFee: isCardFeeLine(title: asStringOrNull(m['title']), metadata: asMap(m['metadata'])),
+      customSize: asStringOrNull(asMap(m['metadata'])['custom_size']),
     );
   }
 }

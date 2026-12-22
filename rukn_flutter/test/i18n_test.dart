@@ -22,6 +22,7 @@ void main() {
       for (final s in ['pending', 'processing', 'shipped', 'delivered', 'cancelled']) 'orderStatus_$s',
       for (final s in ['bank_transfer', 'cod', 'paymob']) 'pm_$s',
       for (final s in ['bronze', 'silver', 'gold', 'platinum']) 'tier_$s',
+      for (final s in ['earn', 'reverse_earn', 'redeem', 'refund_redeem', 'adjust', 'expire', 'forfeit', 'refund_forfeit']) 'loyaltyEntry_$s',
       for (final s in ['semiannual', 'annual', 'lifetime']) 'plan_$s',
       'gold', 'silver', 'platinum', 'palladium',
       'grams', 'tolas', 'ounces', 'mithqal',

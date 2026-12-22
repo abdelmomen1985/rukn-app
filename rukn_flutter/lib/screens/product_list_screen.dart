@@ -165,7 +165,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
     final categoryHits = _hitsFor(lang, SearchKind.category, _maxCategoryHits);
     final articleHits = _hitsFor(lang, SearchKind.article, _maxArticleHits);
     final hasLocalHits = categoryHits.isNotEmpty || articleHits.isNotEmpty;
-    final hasMore = _error == null && _products.isNotEmpty && hasMoreProducts(_products.length, _total);
+    final hasMore = _error == null && _products.isNotEmpty && hasMoreProducts(_nextOffset, _total);
 
     Widget body;
     if (_loading) {
@@ -264,7 +264,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-                  child: Text(i18n.t('resultsCount', {'n': _total ?? _products.length}),
+                  child: Text(i18n.t('resultsCount', {'n': hasMore ? _total : _products.length}),
                       style: const TextStyle(color: AppColors.muted)),
                 ),
               ),

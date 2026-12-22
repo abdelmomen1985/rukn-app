@@ -2,12 +2,14 @@ import '../core/api.dart';
 import '../models/product.dart';
 
 class ProductPage {
-  const ProductPage(this.products, this.count, {this.countKnown = true});
+  const ProductPage(this.products, this.count, {this.countKnown = true, this.fetched = 0});
   final List<Product> products;
   /// Medusa's total for the query (falls back to this page's length when absent).
   final int count;
   /// False when Medusa sent no `count`; such a listing has nothing more to load.
   final bool countKnown;
+  /// Rows Medusa returned, unlisted ones included: what the next page's offset counts by.
+  final int fetched;
 }
 
 /// Products a category listing asks Medusa for per request: the first page and each «عرض المزيد».
@@ -98,9 +100,10 @@ class CatalogService {
       if (query != null && query.trim().isNotEmpty) 'q=${Uri.encodeQueryComponent(query.trim())}',
     ];
     final data = asMap(await Api.get('/store/products?${params.join('&')}'));
-    final products = [for (final p in asList(data['products'])) mapProduct(asMap(p))];
+    final rows = asList(data['products']).map(asMap).toList();
+    final products = [for (final p in rows) if (!isUnlisted(p)) mapProduct(p)];
     final total = asInt(data['count']);
-    return ProductPage(products, total ?? products.length, countKnown: total != null);
+    return ProductPage(products, total ?? products.length, countKnown: total != null, fetched: rows.length);
   }
 
   /// Accepts a `prod_…` id or a handle.

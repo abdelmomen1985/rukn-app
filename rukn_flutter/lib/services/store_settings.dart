@@ -1,4 +1,5 @@
 import '../core/api.dart';
+import 'home_content_service.dart' show safeLink;
 import '../models/gold_prices.dart';
 
 class OrderingStatus {
@@ -18,10 +19,23 @@ class Announcement {
 }
 
 class AnnouncementBar {
-  const AnnouncementBar({required this.theme, required this.bilingual, required this.items});
+  const AnnouncementBar({required this.theme, required this.bilingual, required this.items, this.speed = 40});
   final String theme; // gold | green | cream
+
+  /// Logical pixels per second, set in the admin (site: 15..120).
+  final double speed;
   final bool bilingual;
   final List<Announcement> items;
+
+  /// The texts of one message: the app's language first, the other second when the bar is
+  /// bilingual, and the other alone when the message was written only in it.
+  List<String> parts(Announcement a, String lang) {
+    final all = [
+      for (final t in lang == 'ar' ? [a.textAr, a.textEn] : [a.textEn, a.textAr])
+        if (t.isNotEmpty) t,
+    ];
+    return bilingual ? all : all.take(1).toList();
+  }
 }
 
 class AuthSettings {
@@ -139,12 +153,11 @@ class StoreSettings {
         final ar = asString(m['text_ar']).trim();
         final en = asString(m['text_en']).trim();
         if (ar.isEmpty && en.isEmpty) continue;
-        final href = asString(m['link_url']).trim();
         items.add(Announcement(
           id: asString(m['id'], '${items.length}'),
           textAr: ar,
           textEn: en,
-          href: href.startsWith('http') ? href : null,
+          href: safeLink(m['link_url']),
         ));
       }
       if (items.isEmpty) return null;
@@ -152,6 +165,7 @@ class StoreSettings {
       return AnnouncementBar(
         theme: const ['gold', 'green', 'cream'].contains(theme) ? theme : 'gold',
         bilingual: body['bilingual'] != false,
+        speed: (asDouble(body['speed']) ?? 40).clamp(15.0, 120.0),
         items: items,
       );
     } catch (_) {

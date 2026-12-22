@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../core/api.dart';
 import '../models/customer.dart';
 import '../services/account_service.dart';
+import '../services/session.dart';
 
 /// The signed-in customer, if any.
 class AuthState extends ChangeNotifier {
@@ -14,8 +15,9 @@ class AuthState extends ChangeNotifier {
   bool get loading => _loading;
 
   Future<void> load() async {
-    final token = await TokenStore.read();
-    if (token == null || token.isEmpty) {
+    final session = sessionState(await TokenStore.read(), DateTime.now());
+    if (session == SessionState.expired) await TokenStore.clear();
+    if (session == SessionState.none || session == SessionState.expired) {
       _loading = false;
       notifyListeners();
       return;
@@ -31,6 +33,8 @@ class AuthState extends ChangeNotifier {
     }
     _loading = false;
     notifyListeners();
+    // After the screens are up: a slow network must not hold the app's start.
+    if (!await renewSession()) setCustomer(null);
   }
 
   void setCustomer(Customer? customer) {

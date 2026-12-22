@@ -7,6 +7,7 @@ import '../core/theme.dart';
 import '../l10n/i18n.dart';
 import '../state/gold_ticker.dart';
 import 'common.dart';
+import 'marquee.dart';
 
 Color directionColor(TickDirection d, {Color neutral = Colors.white}) => switch (d) {
       TickDirection.up => const Color(0xFF34D399),
@@ -20,7 +21,7 @@ IconData? directionIcon(TickDirection d) => switch (d) {
       TickDirection.neutral => null,
     };
 
-/// Horizontal live karat strip under the home header. Tapping opens the pricing screen.
+/// Moving live karat strip under the home header. Tapping opens the pricing screen.
 class LiveTickerStrip extends StatelessWidget {
   const LiveTickerStrip({super.key});
 
@@ -44,22 +45,18 @@ class LiveTickerStrip extends StatelessWidget {
               _MarketDot(open: data.marketOpen),
               const SizedBox(width: 8),
               Expanded(
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: karats.length + (data.ounceGold != null ? 1 : 0),
-                  separatorBuilder: (_, _) => const VerticalDivider(color: Colors.white24, indent: 12, endIndent: 12, width: 20),
-                  itemBuilder: (context, i) {
-                    if (i == karats.length) {
-                      final d = ticker.direction('ounce:gold');
-                      return _TickerItem(label: i18n.t('ounceGold'), value: data.ounceGold!, direction: d);
-                    }
-                    final k = karats[i];
-                    return _TickerItem(
-                      label: i18n.t('karatShort', {'k': k}),
-                      value: data.tickerKarat(k)!,
-                      direction: ticker.direction('karat:$k'),
-                    );
-                  },
+                child: Marquee(
+                  speed: 30,
+                  children: [
+                    for (final k in karats)
+                      _TickerItem(
+                        label: i18n.t('karatShort', {'k': k}),
+                        value: data.tickerKarat(k)!,
+                        direction: ticker.direction('karat:$k'),
+                      ),
+                    if (data.ounceGold != null)
+                      _TickerItem(label: i18n.t('ounceGold'), value: data.ounceGold!, direction: ticker.direction('ounce:gold')),
+                  ],
                 ),
               ),
               Icon(forwardIcon(context), color: AppColors.primary, size: 18),
@@ -92,7 +89,9 @@ class _TickerItem extends StatelessWidget {
           style: TextStyle(color: color, fontSize: 13, fontWeight: FontWeight.w700),
           child: Price(value, decimals: 2),
         ),
-        if (icon != null) Icon(icon, color: color, size: 18),
+        // A fixed slot, so an arrow appearing does not shift the moving strip.
+        SizedBox(width: 18, child: icon == null ? null : Icon(icon, color: color, size: 18)),
+        Container(width: 1, height: 16, margin: const EdgeInsets.symmetric(horizontal: 10), color: Colors.white24),
       ],
     );
   }

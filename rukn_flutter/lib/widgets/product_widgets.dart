@@ -22,9 +22,11 @@ void stampBaseline(BuildContext context, Iterable<Product> products) {
   }
 }
 
-/// A product price scaled to the live 21K rate.
+/// A product price scaled to the live 21K rate. A product loaded before the first rate arrived is
+/// anchored to that first rate here (site: `rebaseline`); without it its price would never move.
 double livePrice(BuildContext context, Product product, [double? base]) {
   final current = context.watch<GoldTicker>().productCatalogPrice;
+  product.baseline ??= current;
   return PriceScaler(product.baseline).scale(base ?? product.basePrice, current);
 }
 

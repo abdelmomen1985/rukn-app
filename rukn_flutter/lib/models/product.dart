@@ -173,6 +173,10 @@ String _variantWeight(Map<String, dynamic> variant, Map<String, dynamic> product
   return _meta(product, 'weight_grams');
 }
 
+/// `metadata.unlisted = "true"` (e.g. the card-payment test product): reachable by its own link,
+/// never offered in a listing or in search.
+bool isUnlisted(Map<String, dynamic> product) => _meta(product, 'unlisted') == 'true';
+
 bool isBarProduct(Map<String, dynamic> product, [Map<String, dynamic>? variant]) {
   final variantMetal = asMap(variant?['metadata'])['metal'];
   if (variantMetal != null && '$variantMetal'.isNotEmpty) return true;

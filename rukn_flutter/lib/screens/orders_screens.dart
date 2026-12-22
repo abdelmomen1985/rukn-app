@@ -7,6 +7,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../core/api.dart';
 import '../core/format.dart';
+import '../core/platform_features.dart';
 import '../core/theme.dart';
 import '../l10n/i18n.dart';
 import '../models/customer.dart';
@@ -16,6 +17,7 @@ import '../services/national_address.dart';
 import '../services/order_statuses.dart';
 import '../state/auth_state.dart';
 import '../widgets/common.dart';
+import '../widgets/order_review_form.dart';
 import '../widgets/national_address_form.dart';
 import '../widgets/product_widgets.dart';
 import 'account_screens.dart';
@@ -321,6 +323,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   Map<String, List<String>> _serials = {};
   bool _invoiceLoading = false;
   bool _releasing = false;
+  bool _reviewed = false;
   OrderStatusesData? _statuses;
 
   @override
@@ -358,6 +361,14 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
       if (mounted) showSnack(context, (e is MedusaError ? e.message : null) ?? i18n.t('invoiceUnavailable'), error: true);
     } finally {
       if (mounted) setState(() => _invoiceLoading = false);
+    }
+  }
+
+  Future<void> _review(Order o) async {
+    final sent = await showModalBottomSheet<bool>(context: context, isScrollControlled: true, builder: (_) => OrderReviewForm(order: o));
+    if (sent == true && mounted) {
+      setState(() => _reviewed = true);
+      showSnack(context, context.i18nRead.t('reviewSubmitted'));
     }
   }
 
@@ -481,6 +492,8 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(item.title, style: const TextStyle(fontWeight: FontWeight.w600)),
                       if ((item.subtitle ?? '').isNotEmpty) Text(item.subtitle!, style: const TextStyle(color: AppColors.muted, fontSize: 12)),
+                      if (item.customSize != null)
+                        Text(i18n.t('customSizeOrdered', {'size': item.customSize}), style: const TextStyle(color: AppColors.goldText, fontSize: 12)),
                       Text('${item.quantity} × ${formatSar(item.unitPrice, i18n.lang)}', style: const TextStyle(color: AppColors.muted, fontSize: 12.5)),
                       for (final serial in _serials[item.id] ?? const <String>[])
                         TextButton.icon(
@@ -513,6 +526,14 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                 Text([addr['address_1'], addr['address_2'], addr['city'], addr['postal_code']].where((e) => asString(e).isNotEmpty).join('، '),
                     style: const TextStyle(color: AppColors.muted)),
               ]),
+            ),
+          ],
+          if (reviewsEnabled && !_reviewed && canReviewOrder(o)) ...[
+            const SizedBox(height: 16),
+            OutlinedButton.icon(
+              onPressed: () => _review(o),
+              icon: const Icon(Icons.rate_review_outlined),
+              label: Text(i18n.t('orderReview')),
             ),
           ],
           const SizedBox(height: 16),

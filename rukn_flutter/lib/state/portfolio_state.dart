@@ -22,10 +22,10 @@ class PortfolioSummary {
 ///
 /// Signed-in customers: the Medusa portfolio module (`/store/portfolio-assets`)
 /// is the source of truth and the device keeps a per-customer cache for instant
-/// paint. Guests get a device-only portfolio. Spot prices refresh every 60 s.
+/// paint. Guests get a device-only portfolio. Spot prices refresh every 30 s, as on the site.
 class PortfolioState extends ChangeNotifier {
   static const _spotKey = 'spot_prices_cache';
-  static const pollInterval = Duration(seconds: 60);
+  static const pollInterval = Duration(seconds: 30);
 
   List<PortfolioAsset> _assets = [];
   /// Empty while [locked]: a paid portfolio without a subscription shows nothing — not even the

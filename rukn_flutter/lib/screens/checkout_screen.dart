@@ -17,6 +17,7 @@ import '../services/account_service.dart';
 import '../services/buyer_details.dart';
 import '../services/card_fee.dart';
 import '../services/checkout_service.dart';
+import '../services/loyalty_service.dart';
 import '../services/national_address.dart';
 import '../services/phone.dart';
 import '../services/site_analytics.dart';
@@ -86,6 +87,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   String _method = 'bank_transfer';
   BankTransferProof? _receipt;
   String? _receiptLabel;
+  // «استخدم نقاط الولاء»: all the customer may spend on this order, or none.
+  LoyaltyStatus? _loyalty;
+  bool _usePoints = false;
   bool _submitting = false;
   String? _error;
 
@@ -271,6 +275,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       _step = 1;
       _error = null;
     });
+    _loadLoyalty();
     final methods = await CheckoutService.paymentMethods(_choice?.kind == 'pickup' ? _choice?.branchId : null);
     if (!mounted) return;
     setState(() {
@@ -280,6 +285,21 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       }
     });
   }
+
+  /// The balance is read afresh on every visit to the payment step. No programme or a network
+  /// failure: the checkout simply offers no points.
+  Future<void> _loadLoyalty() async {
+    if (!context.read<AuthState>().isSignedIn) return;
+    LoyaltyStatus? status;
+    try {
+      status = await LoyaltyService.status(limit: 1);
+    } catch (_) {}
+    if (mounted) setState(() => _loyalty = status);
+  }
+
+  int _pointsFor(double subtotal) => _usePoints ? _loyalty?.redeemable(subtotal) ?? 0 : 0;
+
+  double _pointsDiscount(double subtotal) => _loyalty?.redemption.toSar(_pointsFor(subtotal)) ?? 0;
 
   Future<void> _pickReceipt(String source) async {
     final i18n = context.i18nRead;
@@ -343,6 +363,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         _ => e.message ?? i18n.t('orderFailed'),
       };
     }
+    if (e is MedusaError && asMap(e.body)['type'] == 'loyalty_points_unavailable') return i18n.t('loyaltyUnavailable');
     if (e is MedusaError && e.message != null) return e.message!;
     return i18n.t('orderFailed');
   }
@@ -381,7 +402,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     await cart.reprice();
     final items = cart.items;
     final subtotal = cart.subtotal;
-    _checkoutTotal = subtotal + (_choice?.feeFor(subtotal) ?? 0) + (_method == 'paymob' && (_methods?.paymobAvailable ?? false) ? _methods!.cardFee(subtotal, _cardNetwork) : 0);
+    _checkoutTotal = subtotal + (_choice?.feeFor(subtotal) ?? 0) + (_method == 'paymob' && (_methods?.paymobAvailable ?? false) ? _methods!.cardFee(subtotal, _cardNetwork) : 0) - _pointsDiscount(subtotal);
+    final points = _pointsFor(subtotal);
     SiteAnalytics.shared.paymentInfoSubmitted(_checkoutTotal);
     try {
       if (_method == 'paymob') {
@@ -394,6 +416,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           termsAccepted: _termsAccepted,
           company: company,
           idNumber: _idNumber.text,
+          loyaltyPoints: points,
         );
         if (!mounted) return;
         await PaymentWebViewScreen.open(context, redirect.checkoutUrl, title: i18n.t('securePayment'));
@@ -413,6 +436,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         termsAccepted: _termsAccepted,
         company: company,
         idNumber: _idNumber.text,
+        loyaltyPoints: points,
       );
       SiteAnalytics.shared.checkoutCompleted(orderId: order.displayId, value: _checkoutTotal);
       cart.clear();
@@ -710,7 +734,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     final cardFee = _method == 'paymob' && m.paymobAvailable ? m.cardFee(subtotal, _cardNetwork) : 0.0;
     final potentialFee = m.paymobAvailable ? m.cardFee(subtotal, _cardNetwork) : 0.0;
     final discountPct = directPaymentDiscountPercent(subtotal, potentialFee);
-    final directTotal = subtotal + (_choice?.feeFor(subtotal) ?? 0);
+    // Points come off whichever method is chosen, so every price quoted below is after them.
+    final pointsDiscount = _pointsDiscount(subtotal);
+    final directTotal = subtotal + (_choice?.feeFor(subtotal) ?? 0) - pointsDiscount;
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -747,9 +773,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             onTap: () => setState(() => _method = 'cod'),
           ),
         const SizedBox(height: 18),
+        if ((_loyalty?.redeemable(subtotal) ?? 0) > 0) ...[
+          _pointsBox(i18n, pointsDiscount),
+          const SizedBox(height: 18),
+        ],
         _buyerSection(i18n),
         const SizedBox(height: 18),
-        _Summary(cart: cart, delivery: _choice, cardFee: cardFee),
+        _Summary(cart: cart, delivery: _choice, cardFee: cardFee, pointsDiscount: pointsDiscount),
         const SizedBox(height: 12),
         _termsCheckbox(i18n),
         if (_error != null) ...[
@@ -764,6 +794,34 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         ),
         TextButton(onPressed: _submitting ? null : () => setState(() => _step = 0), child: Text(i18n.t('backToShipping'))),
       ],
+    );
+  }
+
+  /// Ticking it spends the most the customer may; only the riyals saved are shown (as on the site).
+  Widget _pointsBox(I18n i18n, double discount) {
+    void toggle(bool on) => setState(() {
+          _usePoints = on;
+          if (_error == i18n.t('loyaltyUnavailable')) _error = null;
+        });
+    return CardBox(
+      color: _usePoints ? const Color(0xFFFFFAF0) : Colors.white,
+      borderColor: _usePoints ? AppColors.primary : AppColors.border,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      child: CheckboxListTile(
+        value: _usePoints,
+        onChanged: _submitting ? null : (v) => toggle(v ?? false),
+        controlAffinity: ListTileControlAffinity.leading,
+        contentPadding: EdgeInsets.zero,
+        activeColor: AppColors.darkGreen,
+        title: Text(i18n.t('loyaltyUsePoints'), style: const TextStyle(fontWeight: FontWeight.w700)),
+        subtitle: discount <= 0
+            ? null
+            : Row(children: [
+                Text(i18n.t('loyaltySaving'), style: const TextStyle(color: AppColors.success, fontWeight: FontWeight.w600)),
+                const SizedBox(width: 6),
+                Price(discount, style: const TextStyle(color: AppColors.success, fontWeight: FontWeight.w700)),
+              ]),
+      ),
     );
   }
 
@@ -1083,17 +1141,20 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 }
 
 class _Summary extends StatelessWidget {
-  const _Summary({required this.cart, required this.delivery, required this.cardFee});
+  const _Summary({required this.cart, required this.delivery, required this.cardFee, this.pointsDiscount = 0});
   final CartState cart;
   final DeliveryChoice? delivery;
   final double cardFee;
+
+  /// «خصم النقاط» in SAR.
+  final double pointsDiscount;
 
   @override
   Widget build(BuildContext context) {
     final i18n = context.i18n;
     final subtotal = cart.subtotal;
     final shipping = delivery?.feeFor(subtotal) ?? 0;
-    final total = subtotal + shipping + cardFee;
+    final total = subtotal + shipping + cardFee - pointsDiscount;
     // The card fee is spread over the item lines, so the items and the subtotal already show the
     // card price (site: cardFeeDisplay.ts) — never a separate «card fee» line.
     final shares = shareFee([for (final item in cart.items) item.lineTotal], cardFee);
@@ -1121,6 +1182,11 @@ class _Summary extends StatelessWidget {
             InfoRow(
               label: i18n.t('shipping'),
               valueWidget: shipping == 0 ? Text(i18n.t('free'), style: const TextStyle(color: AppColors.success)) : Price(shipping),
+            ),
+          if (pointsDiscount > 0)
+            InfoRow(
+              label: i18n.t('loyaltyDiscount'),
+              valueWidget: Price(-pointsDiscount, style: const TextStyle(color: AppColors.success, fontWeight: FontWeight.w600)),
             ),
           const Divider(height: 18),
           InfoRow(

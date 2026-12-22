@@ -478,7 +478,7 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
     if (c == null) return;
     setState(() => _error = null);
     try {
-      final s = await LoyaltyService.status(c);
+      final s = await LoyaltyService.status();
       if (mounted) setState(() => _status = s);
     } catch (e) {
       if (mounted) setState(() => _error = e);
@@ -498,68 +498,175 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
     } else if (s == null) {
       body = const LoadingView();
     } else {
-      final color = tierColors[s.tier.id] ?? AppColors.primary;
-      body = ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(colors: [AppColors.darkGreen, AppColors.deepGreen]),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+      body = RefreshIndicator(color: AppColors.darkGreen, onRefresh: _load, child: _content(i18n, s));
+    }
+    return Scaffold(appBar: AppBar(title: Text(i18n.t('loyaltyProgram'))), body: body);
+  }
+
+  Widget _content(I18n i18n, LoyaltyStatus s) {
+    if (s.isNew) {
+      return ListView(padding: const EdgeInsets.all(16), children: [
+        const SizedBox(height: 60),
+        MessageState(
+          icon: Icons.workspace_premium_outlined,
+          title: i18n.t('loyaltyProgram'),
+          subtitle: i18n.t('loyaltyEmpty'),
+          actionLabel: i18n.t('loyaltyEmptyCta'),
+          action: () => context.go('/'),
+        ),
+        const SizedBox(height: 16),
+        _rules(i18n, s),
+      ]);
+    }
+    final tiers = s.tiers;
+    String tierName(LoyaltyTier t) => i18n.pick(t.nameAr, t.nameEn);
+    final color = tierColors[tiers?.tier.id] ?? AppColors.primary;
+    const label = TextStyle(color: Colors.white60, fontSize: 12);
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(colors: [AppColors.darkGreen, AppColors.deepGreen]),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                Icon(Icons.workspace_premium, color: color, size: 30),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    tiers == null ? i18n.t('loyaltyMember') : tierName(tiers.tier),
+                    style: TextStyle(color: color, fontSize: 22, fontWeight: FontWeight.w800),
+                  ),
+                ),
+                Text('#${s.memberNumber}', textDirection: TextDirection.ltr, style: const TextStyle(color: Colors.white70, letterSpacing: 2)),
+              ]),
+              const SizedBox(height: 18),
+              Text(i18n.t('loyaltyPoints'), style: label),
+              Text(
+                formatNumber(s.points),
+                textDirection: TextDirection.ltr,
+                style: const TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.w800),
+              ),
+              if (s.pointsValue > 0)
                 Row(children: [
-                  Icon(Icons.workspace_premium, color: color, size: 30),
-                  const SizedBox(width: 8),
-                  Text(i18n.t('tier_${s.tier.id}'), style: TextStyle(color: color, fontSize: 22, fontWeight: FontWeight.w800)),
-                  const Spacer(),
-                  Text('#${s.memberNumber}', style: const TextStyle(color: Colors.white70, letterSpacing: 2)),
+                  Text(i18n.t('loyaltyWorth'), style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                  const SizedBox(width: 6),
+                  Price(s.pointsValue, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
                 ]),
-                const SizedBox(height: 18),
-                Text(i18n.t('loyaltyPoints'), style: const TextStyle(color: Colors.white60, fontSize: 12)),
-                Text(formatNumber(s.points), style: const TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.w800)),
-                if (s.memberSince != null)
-                  Text(i18n.t('memberSince', {'date': formatDate(s.memberSince, i18n.lang)}), style: const TextStyle(color: Colors.white60, fontSize: 12)),
+              if (s.memberSince != null) ...[
+                const SizedBox(height: 6),
+                Text(i18n.t('memberSince', {'date': formatDate(s.memberSince, i18n.lang)}), style: label),
+              ],
+              if (tiers != null) ...[
                 const SizedBox(height: 16),
-                if (s.nextTier != null) ...[
+                if (tiers.nextTier != null) ...[
                   ClipRRect(
                     borderRadius: BorderRadius.circular(6),
-                    child: LinearProgressIndicator(value: s.progress, minHeight: 8, color: color, backgroundColor: Colors.white12),
+                    child: LinearProgressIndicator(value: tiers.progress, minHeight: 8, color: color, backgroundColor: Colors.white12),
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    i18n.t('toNextTier', {'amount': formatSar(s.remainingToNext, i18n.lang, decimals: 0), 'tier': i18n.t('tier_${s.nextTier!.id}')}),
+                    i18n.t('toNextTier', {
+                      'amount': formatSar(tiers.remainingToNext.ceil(), i18n.lang, decimals: 0),
+                      'tier': tierName(tiers.nextTier!),
+                    }),
                     style: const TextStyle(color: Colors.white70, fontSize: 12.5),
                   ),
                 ] else
                   Text(i18n.t('topTierReached'), style: const TextStyle(color: Colors.white70)),
               ],
-            ),
+            ],
           ),
-          const SizedBox(height: 16),
-          CardBox(
-            child: Column(children: [
-              InfoRow(label: i18n.t('lifetimeSpend'), valueWidget: Price(s.lifetimeSpend, decimals: 0)),
-              InfoRow(label: i18n.t('qualifyingOrders'), value: '${s.qualifyingOrderCount} / ${s.orderCount}'),
-            ]),
-          ),
+        ),
+        const SizedBox(height: 16),
+        _rules(i18n, s),
+        const SizedBox(height: 16),
+        CardBox(
+          child: Column(children: [
+            InfoRow(label: i18n.t('lifetimeSpend'), valueWidget: Price(s.lifetimeSpend, decimals: 0)),
+            InfoRow(label: i18n.t('qualifyingOrders'), value: '${s.qualifyingOrderCount} / ${s.orderCount}'),
+          ]),
+        ),
+        if (tiers != null && tiers.tiers.isNotEmpty) ...[
           const SizedBox(height: 16),
           SectionLabel(i18n.t('loyaltyTiers')),
-          for (final t in s.tiers)
+          for (final t in tiers.tiers)
             ListTile(
               contentPadding: EdgeInsets.zero,
-              leading: Icon(Icons.workspace_premium, color: tierColors[t.id]),
-              title: Text(i18n.t('tier_${t.id}'), style: TextStyle(fontWeight: t.id == s.tier.id ? FontWeight.w800 : FontWeight.w500)),
+              leading: Icon(Icons.workspace_premium, color: tierColors[t.id] ?? AppColors.primary),
+              title: Text(tierName(t), style: TextStyle(fontWeight: t.id == tiers.tier.id ? FontWeight.w800 : FontWeight.w500)),
               trailing: t.minSpend == 0 ? Text(i18n.t('tierEntry')) : Price(t.minSpend, decimals: 0),
             ),
-          const SizedBox(height: 8),
-          Text(i18n.t('loyaltyNote'), style: const TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5)),
         ],
-      );
-    }
-    return Scaffold(appBar: AppBar(title: Text(i18n.t('loyaltyProgram'))), body: body);
+        if (s.history.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          SectionLabel(i18n.t('loyaltyHistory')),
+          CardBox(child: Column(children: [for (final e in s.history) _entry(i18n, e)])),
+        ],
+      ],
+    );
+  }
+
+  /// How points are earned and spent today, and what lapses soon.
+  Widget _rules(I18n i18n, LoyaltyStatus s) {
+    final value = s.redemption.pointValueSar;
+    final lines = s.enabled
+        ? [
+            i18n.t('loyaltyHowEarn', {'points': formatNumber(s.pointsPerSar)}),
+            if (value > 0) i18n.t('loyaltyHowRedeem', {'points': formatNumber(1 / value)}),
+            if (s.expiryMonths != null) i18n.t('loyaltyHowExpiry', {'months': s.expiryMonths}),
+            if (s.redemption.leftover == 'forfeit') i18n.t('loyaltyHowForfeit'),
+            if (s.redemption.leftover == 'use_or_lose') i18n.t('loyaltyHowUseOrLose'),
+          ]
+        : [i18n.t('loyaltyPaused')];
+    return CardBox(
+      color: AppColors.primary.withValues(alpha: 0.10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final line in lines) Text(line, style: const TextStyle(fontSize: 13, height: 1.7)),
+          if (s.enabled && s.expiringSoon > 0)
+            Text(
+              i18n.t('loyaltyExpiringSoon', {'points': formatNumber(s.expiringSoon)}),
+              style: const TextStyle(fontSize: 13, height: 1.7, fontWeight: FontWeight.w700, color: AppColors.darkGreen),
+            ),
+        ],
+      ),
+    );
+  }
+
+  static const _entryTypes = {'earn', 'reverse_earn', 'redeem', 'refund_redeem', 'adjust', 'expire', 'forfeit', 'refund_forfeit'};
+
+  Widget _entry(I18n i18n, LoyaltyEntry e) {
+    final note = e.note ?? '';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(i18n.t('loyaltyEntry_${_entryTypes.contains(e.type) ? e.type : 'adjust'}'), style: const TextStyle(fontSize: 13.5)),
+                Text(
+                  [formatDate(e.createdAt, i18n.lang), if (note.isNotEmpty) note].join(' · '),
+                  style: const TextStyle(color: AppColors.muted, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          Text(
+            '${e.points > 0 ? '+' : ''}${formatNumber(e.points)}',
+            textDirection: TextDirection.ltr,
+            style: TextStyle(color: e.points >= 0 ? AppColors.success : AppColors.error, fontWeight: FontWeight.w700),
+          ),
+        ],
+      ),
+    );
   }
 }

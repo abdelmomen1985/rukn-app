@@ -10,6 +10,7 @@ import '../core/theme.dart';
 import '../l10n/i18n.dart';
 import '../models/product.dart';
 import '../services/catalog_service.dart';
+import '../services/custom_size.dart';
 import '../services/site_analytics.dart';
 import '../services/store_settings.dart';
 import '../state/auth_state.dart';
@@ -19,6 +20,7 @@ import '../state/wishlist_state.dart';
 import '../widgets/common.dart';
 import '../widgets/offer_badge.dart';
 import '../widgets/product_widgets.dart';
+import '../widgets/rating_stars.dart';
 
 class ProductScreen extends StatefulWidget {
   const ProductScreen({super.key, required this.idOrHandle});
@@ -34,6 +36,9 @@ class _ProductScreenState extends State<ProductScreen> {
   Object? _error;
   final Map<String, String> _choices = {};
   int _quantity = 1;
+  // «مقاس مخصص»
+  bool _customMode = false;
+  final _customInput = TextEditingController();
   List<Review> _reviews = [];
   VatInfo _vat = VatInfo.none;
   BranchCatalog _branches = BranchCatalog.empty;
@@ -42,6 +47,12 @@ class _ProductScreenState extends State<ProductScreen> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _customInput.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -84,6 +95,7 @@ class _ProductScreenState extends State<ProductScreen> {
 
   void _initChoices(Product p) {
     _choices.clear();
+    _customMode = false;
     final def = p.purchaseOptions.where((o) => o.variantId == p.variantId).firstOrNull;
     for (final option in p.options) {
       // A size must be chosen deliberately, unless there is only one.
@@ -93,9 +105,16 @@ class _ProductScreenState extends State<ProductScreen> {
     }
   }
 
+  /// The custom size typed, once it is one we accept.
+  String? get _customSize => _customMode ? parseCustomSize(_customInput.text) : null;
+
   PurchaseOption? get _selected {
     final p = _product;
     if (p == null) return null;
+    if (_customMode) {
+      final on = customSizeOption(p), size = _customSize;
+      return on == null || size == null ? null : customSizeBase(on, p.purchaseOptions, size);
+    }
     if (p.options.isEmpty) return p.purchaseOptions.where((o) => o.variantId == p.variantId).firstOrNull;
     if (p.options.any((o) => !_choices.containsKey(o.title))) return null;
     return p.purchaseOptions
@@ -115,13 +134,23 @@ class _ProductScreenState extends State<ProductScreen> {
     final i18n = context.i18nRead;
     final option = _selected;
     if (p.options.isNotEmpty && option == null) {
-      showSnack(context, i18n.t('chooseOptionFirst'), error: true);
+      showSnack(context, i18n.t(_customMode ? 'customSizeInvalid' : 'chooseOptionFirst', _customRange), error: true);
       return;
     }
     haptic(Haptic.medium);
     final base = option?.price ?? p.basePrice;
     final price = PriceScaler(p.baseline).scale(base, context.read<GoldTicker>().productCatalogPrice);
-    final refusal = context.read<CartState>().add(p, option: option, price: price, quantity: _quantity, lang: i18n.lang);
+    final custom = _customSize;
+    final weights = [for (final o in p.options) if (o.kind == ProductOptionKind.weight) ?option?.choices[o.title]];
+    final refusal = context.read<CartState>().add(
+          p,
+          option: option,
+          price: price,
+          quantity: _quantity,
+          customSize: custom,
+          label: custom == null ? null : [i18n.t('customSizeValue', {'size': custom}), ...weights].join(' · '),
+          lang: i18n.lang,
+        );
     if (refusal != null) {
       showSnack(context, refusal, error: true);
       return;
@@ -153,6 +182,7 @@ class _ProductScreenState extends State<ProductScreen> {
 
     final wish = context.watch<WishlistState>();
     final option = _selected;
+    final customOption = customSizeOption(p);
     final price = livePrice(context, p, option?.price ?? p.basePrice);
     final exclusive = _branches.exclusiveLabel(p.id, i18n.lang);
     final vatExempt = _vat.exempt[p.id] == true;
@@ -237,17 +267,31 @@ class _ProductScreenState extends State<ProductScreen> {
                       for (final v in opt.values)
                         _OptionTile(
                           label: v,
-                          active: _choices[opt.title] == v,
-                          available: _valueAvailable(opt, v),
+                          active: !_customMode && _choices[opt.title] == v,
+                          available: _customMode || _valueAvailable(opt, v),
                           onTap: () {
                             haptic();
-                            setState(() => _choices[opt.title] = v);
+                            setState(() {
+                              _customMode = false;
+                              _choices[opt.title] = v;
+                            });
+                          },
+                        ),
+                      if (opt == customOption)
+                        _OptionTile(
+                          label: i18n.t('customSize'),
+                          active: _customMode,
+                          available: true,
+                          onTap: () {
+                            haptic();
+                            setState(() => _customMode = !_customMode);
                           },
                         ),
                     ],
                   ),
                 ],
-                if (p.options.isNotEmpty && option == null && p.options.every((o) => _choices.containsKey(o.title)))
+                if (_customMode) _customSizeFields(i18n, option),
+                if (!_customMode && p.options.isNotEmpty && option == null && p.options.every((o) => _choices.containsKey(o.title)))
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: Text(i18n.t('combinationUnavailable'), style: const TextStyle(color: AppColors.error, fontSize: 12.5)),
@@ -329,6 +373,41 @@ class _ProductScreenState extends State<ProductScreen> {
       ),
     );
   }
+
+  static const _customRange = {'min': customSizeMin, 'max': customSizeMax};
+
+  Widget _customSizeFields(I18n i18n, PurchaseOption? base) {
+    final invalid = _customInput.text.trim().isNotEmpty && _customSize == null;
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _customInput,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            textDirection: TextDirection.ltr,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: i18n.t('customSizeEnter'),
+              hintText: '18.5',
+              errorText: invalid ? i18n.t('customSizeInvalid', _customRange) : null,
+              errorMaxLines: 2,
+            ),
+          ),
+          const SizedBox(height: 10),
+          _Notice(
+            icon: Icons.info_outline,
+            text: [
+              i18n.t('customSizeNote'),
+              if (base != null) i18n.t('customSizeBase', {'option': base.choices.values.join(' · ')}),
+            ].join(' '),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _Notice extends StatelessWidget {
@@ -401,7 +480,7 @@ class _ReviewsSection extends StatelessWidget {
           Text(i18n.t('noReviewsYet'), style: const TextStyle(color: AppColors.muted))
         else ...[
           Row(children: [
-            _Stars(rating: avg.round()),
+            RatingStars(rating: avg.round()),
             const SizedBox(width: 8),
             Text(avg.toStringAsFixed(1), style: const TextStyle(fontWeight: FontWeight.w700)),
           ]),
@@ -414,7 +493,7 @@ class _ReviewsSection extends StatelessWidget {
                 children: [
                   Row(children: [
                     Expanded(child: Text(r.customerName, style: const TextStyle(fontWeight: FontWeight.w700))),
-                    _Stars(rating: r.rating, size: 14),
+                    RatingStars(rating: r.rating, size: 14),
                   ]),
                   if (r.title.isNotEmpty) Text(r.title, style: const TextStyle(fontWeight: FontWeight.w600)),
                   Text(r.body, style: const TextStyle(color: Color(0xFF555555), height: 1.5)),
@@ -424,27 +503,6 @@ class _ReviewsSection extends StatelessWidget {
               ),
             ),
         ],
-      ],
-    );
-  }
-}
-
-class _Stars extends StatelessWidget {
-  const _Stars({required this.rating, this.size = 18, this.onTap});
-  final int rating;
-  final double size;
-  final ValueChanged<int>? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (var i = 1; i <= 5; i++)
-          GestureDetector(
-            onTap: onTap == null ? null : () => onTap!(i),
-            child: Icon(i <= rating ? Icons.star_rounded : Icons.star_outline_rounded, size: size, color: AppColors.primary),
-          ),
       ],
     );
   }
@@ -509,7 +567,7 @@ class _ReviewFormState extends State<_ReviewForm> {
         children: [
           Text(i18n.t('writeReview'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
           const SizedBox(height: 12),
-          Center(child: _Stars(rating: _rating, size: 34, onTap: (v) => setState(() => _rating = v))),
+          Center(child: RatingStars(rating: _rating, size: 34, onTap: (v) => setState(() => _rating = v))),
           const SizedBox(height: 12),
           TextField(controller: _name, decoration: InputDecoration(hintText: i18n.t('fullName'))),
           const SizedBox(height: 10),

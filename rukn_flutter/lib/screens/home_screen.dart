@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../core/theme.dart';
 import '../l10n/i18n.dart';
@@ -16,6 +15,7 @@ import '../state/gold_ticker.dart';
 import '../state/wishlist_state.dart';
 import '../widgets/common.dart';
 import '../widgets/home_rails.dart';
+import '../widgets/marquee.dart';
 import '../widgets/product_widgets.dart';
 import '../widgets/ticker_widgets.dart';
 
@@ -39,6 +39,7 @@ class _HomeScreenState extends State<HomeScreen> {
   AnnouncementBar? _announcement;
   String? _categoryId;
   int _count = 0;
+  int _nextOffset = 0;
   bool _loading = true;
   bool _loadingMore = false;
   Object? _error;
@@ -112,7 +113,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final page = await CatalogService.listProducts(
         categoryId: _categoryId,
         limit: _pageSize,
-        offset: reset ? 0 : _products.length,
+        offset: reset ? 0 : _nextOffset,
       );
       if (!mounted) return;
       stampBaseline(context, page.products);
@@ -120,6 +121,8 @@ class _HomeScreenState extends State<HomeScreen> {
         if (reset) _products.clear();
         _products.addAll(page.products);
         _count = page.count;
+        // A page with nothing in it ends the list, whatever the total says.
+        _nextOffset = page.fetched == 0 ? page.count : (reset ? 0 : _nextOffset) + page.fetched;
       });
     } catch (e, s) {
       debugPrint('home products failed: $e\n$s');
@@ -156,7 +159,7 @@ class _HomeScreenState extends State<HomeScreen> {
         },
         child: NotificationListener<ScrollNotification>(
           onNotification: (n) {
-            if (n.metrics.extentAfter < 600 && !_loading && !_loadingMore && _error == null && _products.length < _count) {
+            if (n.metrics.extentAfter < 600 && !_loading && !_loadingMore && _error == null && _nextOffset < _count) {
               _loadProducts();
             }
             return false;
@@ -164,7 +167,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: CustomScrollView(
             slivers: [
               const SliverToBoxAdapter(child: HomeHeader()),
-              if (_announcement != null) SliverToBoxAdapter(child: _AnnouncementStrip(bar: _announcement!)),
+              if (_announcement != null) SliverToBoxAdapter(child: AnnouncementStrip(bar: _announcement!)),
               const SliverToBoxAdapter(child: LiveTickerStrip()),
               const SliverToBoxAdapter(child: _HeroCarousel()),
               for (final section in _sectionsIn(HomeSectionPlacement.hero))
@@ -284,7 +287,7 @@ class HomeHeader extends StatelessWidget {
               ),
             ),
           ),
-          Image.asset('assets/images/logo.webp', width: 58, height: 58, fit: BoxFit.contain),
+          Image.asset('assets/images/logo_symbol.webp', height: 52, semanticLabel: i18n.isAr ? 'الركن الثمين' : 'Rukn Thamin'),
           Expanded(
             child: Row(
               mainAxisAlignment: MainAxisAlignment.end,
@@ -300,65 +303,70 @@ class HomeHeader extends StatelessWidget {
   }
 }
 
-class _AnnouncementStrip extends StatefulWidget {
-  const _AnnouncementStrip({required this.bar});
+/// «شريط الإعلانات» — the store's messages, moving at the speed set in the admin.
+class AnnouncementStrip extends StatelessWidget {
+  const AnnouncementStrip({super.key, required this.bar});
   final AnnouncementBar bar;
 
   @override
-  State<_AnnouncementStrip> createState() => _AnnouncementStripState();
-}
-
-class _AnnouncementStripState extends State<_AnnouncementStrip> {
-  int _index = 0;
-  Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.bar.items.length > 1) {
-      _timer = Timer.periodic(const Duration(seconds: 5), (_) {
-        if (mounted) setState(() => _index = (_index + 1) % widget.bar.items.length);
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final i18n = context.i18n;
-    final item = widget.bar.items[_index % widget.bar.items.length];
-    final (bg, fg) = switch (widget.bar.theme) {
+    final lang = context.i18n.lang;
+    final (bg, fg) = switch (bar.theme) {
       'green' => (AppColors.darkGreen, AppColors.primary),
       'cream' => (AppColors.cream, AppColors.darkGreen),
       _ => (AppColors.primary, AppColors.darkGreen),
     };
-    final text = i18n.pick(item.textAr, item.textEn);
-    return Material(
-      color: bg,
-      child: InkWell(
-        onTap: item.href == null ? null : () => launchUrl(Uri.parse(item.href!), mode: LaunchMode.externalApplication),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 400),
-            child: Text(
+    Widget dot(double size, double gap) => Container(
+          width: size,
+          height: size,
+          margin: EdgeInsets.symmetric(horizontal: gap),
+          decoration: BoxDecoration(color: fg.withValues(alpha: 0.5), shape: BoxShape.circle),
+        );
+
+    Widget message(Announcement item) {
+      final parts = bar.parts(item, lang);
+      final row = Row(
+        children: [
+          for (final (i, text) in parts.indexed) ...[
+            if (i > 0) dot(3, 10),
+            Text(
               text,
-              key: ValueKey(item.id),
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: fg, fontWeight: FontWeight.w700, fontSize: 12.5),
+              maxLines: 1,
+              textDirection: _rtl.hasMatch(text) ? TextDirection.rtl : TextDirection.ltr,
+              style: TextStyle(color: i == 0 ? fg : fg.withValues(alpha: 0.72), fontWeight: FontWeight.w700, fontSize: 12.5),
             ),
+          ],
+          dot(5, 26),
+        ],
+      );
+      if (item.href == null) return row;
+      return InkWell(
+        onTap: () => openHomeLink(context, item.href!),
+        child: row,
+      );
+    }
+
+    // The stream follows the messages' own language, not the app's: an Arabic sentence moving
+    // leftward would show its end first.
+    final rtl = _rtl.hasMatch(bar.parts(bar.items.first, lang).firstOrNull ?? '');
+    return Semantics(
+      container: true,
+      label: [for (final item in bar.items) bar.parts(item, lang).join(' ')].join('. '),
+      excludeSemantics: true,
+      child: Material(
+        color: bg,
+        child: SizedBox(
+          height: 34,
+          child: Directionality(
+            textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
+            child: Marquee(speed: bar.speed, children: [for (final item in bar.items) message(item)]),
           ),
         ),
       ),
     );
   }
+
+  static final _rtl = RegExp(r'[\u0600-\u06FF]');
 }
 
 class _HeroCarousel extends StatefulWidget {

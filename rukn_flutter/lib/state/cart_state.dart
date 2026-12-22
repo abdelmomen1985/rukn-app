@@ -20,6 +20,7 @@ class CartItem {
     required this.price,
     required this.quantity,
     this.optionLabel,
+    this.customSize,
   });
 
   final String id;
@@ -30,6 +31,9 @@ class CartItem {
   double price;
   int quantity;
   final String? optionLabel;
+
+  /// «مقاس مخصص»: the line is the nearest listed size ([variantId]); staff price it by hand.
+  final String? customSize;
 
   double get lineTotal => price * quantity;
 
@@ -42,6 +46,7 @@ class CartItem {
         'price': price,
         'quantity': quantity,
         'optionLabel': optionLabel,
+        if (customSize != null) 'customSize': customSize,
       };
 
   static CartItem? fromJson(Object? raw) {
@@ -58,6 +63,7 @@ class CartItem {
       price: price,
       quantity: qty,
       optionLabel: asStringOrNull(m['optionLabel']),
+      customSize: asStringOrNull(m['customSize']),
     );
   }
 }
@@ -96,19 +102,19 @@ class CartState extends ChangeNotifier {
 
   /// Adds one unit. Returns a human-readable refusal when the product is
   /// exclusive to a branch other than the one the cart is already tied to.
-  String? add(Product product, {PurchaseOption? option, double? price, int quantity = 1, required String lang}) {
+  String? add(Product product, {PurchaseOption? option, double? price, int quantity = 1, String? customSize, String? label, required String lang}) {
     final conflict = StoreSettings.cachedBranchCatalog
         .addToCartConflict(_items.map((i) => i.productId), product.id, lang);
     if (conflict != null) return conflict;
     final variantId = option?.variantId ?? product.variantId;
-    final id = variantId ?? product.id;
+    // Two custom sizes of one ring are two pieces, so two lines.
+    final id = '${variantId ?? product.id}${customSize == null ? '' : '#custom-$customSize'}';
     final unit = price ?? option?.price ?? product.basePrice;
     if (!unit.isFinite) return null;
     final existing = _items.where((i) => i.id == id).firstOrNull;
     if (existing != null) {
       existing.quantity += quantity;
     } else {
-      final label = option == null || option.choices.isEmpty ? null : option.choices.values.join(' · ');
       _items.add(CartItem(
         id: id,
         productId: product.id,
@@ -117,10 +123,11 @@ class CartState extends ChangeNotifier {
         image: product.image,
         price: unit,
         quantity: quantity,
-        optionLabel: label,
+        optionLabel: label ?? (option == null || option.choices.isEmpty ? null : option.choices.values.join(' · ')),
+        customSize: customSize,
       ));
     }
-    SiteAnalytics.shared.addedToCart(productId: product.id, variantId: id, value: unit * quantity);
+    SiteAnalytics.shared.addedToCart(productId: product.id, variantId: variantId ?? product.id, value: unit * quantity);
     _save();
     return null;
   }

@@ -398,7 +398,11 @@ class CheckoutService {
     final cart = asMap(asMap(await Api.post('/store/carts', {'region_id': region, 'email': form.email}))['cart']);
     final cartId = asString(cart['id']);
     for (final item in items) {
-      await Api.post('/store/carts/$cartId/line-items', {'variant_id': item.variantId, 'quantity': item.quantity});
+      await Api.post('/store/carts/$cartId/line-items', {
+        'variant_id': item.variantId,
+        'quantity': item.quantity,
+        if (item.customSize != null) 'metadata': {'custom_size': item.customSize},
+      });
     }
     await Api.post('/store/carts/$cartId', {
       'shipping_address': _address(form, delivery: delivery),
@@ -471,6 +475,13 @@ class CheckoutService {
         ...giftMetadata(activeGift(form, delivery)),
       };
 
+  /// «استخدم نقاط الولاء»: the points discount. The LAST cart change before the card fee and the
+  /// payment session, because a core cart update drops it. A refusal aborts the order rather
+  /// than charging without the discount the customer was shown.
+  static Future<void> _redeemPoints(String cartId, int points) async {
+    if (points > 0) await Api.post('/store/carts/$cartId/loyalty-redeem', {'points': points});
+  }
+
   /// Bank transfer / cash on delivery.
   static Future<PlacedOrder> placeOrder({
     required List<CartItem> items,
@@ -481,6 +492,7 @@ class CheckoutService {
     bool termsAccepted = false,
     BuyerCompanyInput? company,
     String idNumber = '',
+    int loyaltyPoints = 0,
   }) async {
     _checkBuyerDetails(termsAccepted: termsAccepted, company: company, idNumber: idNumber);
     if (paymentMethod == 'bank_transfer' && proof == null) throw const CheckoutError('bank_transfer_proof_required');
@@ -503,6 +515,7 @@ class CheckoutService {
         throw const CheckoutError('receipt_upload_failed');
       }
     }
+    await _redeemPoints(cartId, loyaltyPoints);
     await _openPaymentSession(cartId, _systemProvider);
     return _complete(cartId);
   }
@@ -519,6 +532,7 @@ class CheckoutService {
     bool termsAccepted = false,
     BuyerCompanyInput? company,
     String idNumber = '',
+    int loyaltyPoints = 0,
   }) async {
     _checkBuyerDetails(termsAccepted: termsAccepted, company: company, idNumber: idNumber);
     final cartId = await _buildCart(items, form, delivery);
@@ -526,6 +540,7 @@ class CheckoutService {
     await Api.post('/store/carts/$cartId', {
       'metadata': _orderMetadata(gateway, form, delivery, company, idNumber),
     });
+    await _redeemPoints(cartId, loyaltyPoints);
     // Adds the «رسوم الدفع بالبطاقة» line before the session opens (the session amount is the
     // cart total). `network` picks the Moyasar rate; Paymob ignores it.
     await Api.post('/store/carts/$cartId/card-fee', {'network': network});

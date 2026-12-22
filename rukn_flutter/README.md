@@ -84,6 +84,16 @@ strings in `lib/l10n/site_sync/`):
 - **Category paging** (100 per page, «load more» by `count`) and **search** that also matches
   categories and articles with Arabic normalisation.
 - **Privacy policy and terms** in-app (`/privacy`, `/terms`), ported from the site's legal pages.
+- **Loyalty points** (`GET /store/loyalty`, December 2026): balance and its value, the earning and
+  redemption rules, expiring points, the points activity, and tiers only while the server sends them.
+  «استخدم نقاط الولاء» at the payment step spends the most the customer may
+  (`POST /store/carts/:id/loyalty-redeem`, applied after the receipt and before the card fee).
+- **Custom size** («مقاس مخصص») on products with two or more numeric sizes, **order reviews** on
+  delivered orders (hidden on iOS with the other reviews), **session renewal** (a token over a day
+  old is renewed at launch), and **unlisted products** kept out of listings and search.
+- **Order tracking without signing in** stays on the website, by URL only.
+- **Announcement bar and price strip move** (`lib/widgets/marquee.dart`); the bar uses the admin's
+  speed. Touch holds them; they stay still when the phone removes animations.
 - **First-party analytics** to `/store/analytics/collect` (page views, product views, cart,
   checkout, search). Payload `platform` is `android`/`ios`.
 
