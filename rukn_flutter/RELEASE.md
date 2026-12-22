@@ -1,4 +1,4 @@
-# Releasing Rukn Thamin 2.0 (Flutter) to Google Play and the App Store
+# Releasing Rukn Thamin (Flutter) to Google Play and the App Store
 
 This app ships as an **update** to the published Expo app: same `com.ruknthamin.app` id on both
 stores. The long-form console walkthroughs, questionnaires and listing copy are in
@@ -10,9 +10,9 @@ stores. The long-form console walkthroughs, questionnaires and listing copy are 
 |---|---|
 | App id `com.ruknthamin.app` (Android + iOS) | `android/app/build.gradle.kts`, `ios/Runner.xcodeproj` |
 | Live backend `https://admin.rknthmin.com.sa` (the old `rknadmin.kayanprojects.online` no longer resolves) | `lib/core/config.dart` |
-| Version `2.0.0+100` | `pubspec.yaml` |
+| Version `3.1.0+104` (live on Play before it: 2.0.0, Nov 2, 2026) | `pubspec.yaml` |
 | Target SDK 36, min SDK 24, AAB release build verified (`flutter build appbundle --release`) | Flutter defaults |
-| Release manifest permissions: `INTERNET` only (no camera/storage/notification permissions) | merged manifest checked |
+| Release manifest permissions: `INTERNET`, `POST_NOTIFICATIONS` (asked after sign-in) and what Firebase Messaging adds; no camera or storage | merged manifest checked |
 | Branded launch screen (gold mark on `#07352B`, Android 12+ splash API included) | `flutter_native_splash` in `pubspec.yaml` |
 | App icons: 1024 px, no alpha; Android adaptive + monochrome | `flutter_launcher_icons` |
 | iOS `ITSAppUsesNonExemptEncryption = false` (no export-compliance prompt) | `ios/Runner/Info.plist` |
@@ -63,7 +63,7 @@ stores. The long-form console walkthroughs, questionnaires and listing copy are 
 | Photos (bank-transfer receipt, only when the customer attaches one) | Yes | App functionality |
 | Other financial info (portfolio holdings, synced when signed in) | Yes | App functionality |
 | App interactions, in-app search history | Yes | Analytics (first-party, not shared) |
-| Device or other IDs (a random app-install id for analytics) | Yes | Analytics |
+| Device or other IDs (a random app-install id for analytics; since 3.1.0 the Firebase push token) | Yes | Analytics, app functionality, developer communications |
 | Location, advertising id, contacts | No | — |
 
 Payments: card details are entered on Paymob's hosted page, not in the app. Declare "Encrypted in
@@ -72,7 +72,28 @@ transit: Yes" and "Users can request deletion: Yes".
 **App Store App Privacy**: the same types, all "not used for tracking". It must match
 `PrivacyInfo.xcprivacy`.
 
-**Release notes**: tell users to sign in again. Guest data saved by the Expo app (cart, wishlist,
+## Release notes for 3.1.0 (each under 500 characters)
+
+```
+<ar>
+• إشعارات فورية بحالة طلبك: التأكيد والشحن والتوصيل
+• نقاط الولاء: تابع رصيدك واستخدمه عند الدفع
+• مقاس مخصص إذا لم تجد مقاسك
+• قيّم طلبك بعد استلامه
+• تحديث أدق لأسعار الذهب والمنتجات
+• تحسينات في التصميم والأداء
+</ar>
+<en-US>
+• Order notifications: confirmed, shipped and delivered
+• Loyalty points: follow your balance and use it at checkout
+• Custom size when yours is not listed
+• Review your order after delivery
+• More accurate gold and product price updates
+• Design and performance improvements
+</en-US>
+```
+
+**Coming from the Expo app**: tell users to sign in again. Guest data saved by the Expo app (cart, wishlist,
 local portfolio, trips) doesn't carry over to the Flutter storage.
 
 ## Build commands
